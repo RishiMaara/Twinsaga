@@ -1,0 +1,33 @@
+{
+  "name": "twiggy-genie",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Twiggy Genie — Commerce API, Remote Streamable HTTP MCP Server, Guardrail Engine & Genie AI Agent",
+  "workspaces": [
+    "packages/*",
+    "apps/*"
+  ],
+  "scripts": {
+    "dev": "npm run dev --workspace=@twiggy/api",
+    "dev:web": "npm run dev --workspace=@twiggy/web",
+    "build": "npm run build --workspace=@twiggy/shared && npm run build --workspace=@twiggy/api && npm run build --workspace=@twiggy/web",
+    "start": "npm run start --workspace=@twiggy/api",
+    "seed": "npm run seed --workspace=@twiggy/api",
+    "data:generate": "npm run data:generate --workspace=@twiggy/api",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "eval": "npm run eval --workspace=@twiggy/evals",
+    "eval:security": "npm run eval:security --workspace=@twiggy/evals",
+    "eval:ablation": "npm run eval:ablation --workspace=@twiggy/evals",
+    "test:chaos": "npm run test:chaos --workspace=@twiggy/evals",
+    "typecheck": "npm run typecheck --workspace=@twiggy/shared && npm run typecheck --workspace=@twiggy/api && npm run typecheck --workspace=@twiggy/web && npm run typecheck --workspace=@twiggy/evals"
+  },
+  "devDependencies": {
+    "typescript": "^5.7.3",
+    "vitest": "^3.0.5",
+    "@types/node": "^22.13.4"
+  },
+  "engines": {
+    "node": ">=20.0.0"
+  }
+}
