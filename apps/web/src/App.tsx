@@ -983,9 +983,17 @@ export default function App() {
                               </div>
                             ) : null}
 
-                            {msg.cards?.map((card, ci) => {
+                            {(() => {
+                              const seenRestIds = new Set<string>();
+                              return msg.cards?.map((card, ci) => {
                               if (card.type === "restaurant_suggestions") {
-                                const rests = (card.restaurants as Array<Record<string, unknown>>) ?? [];
+                                const rests = ((card.restaurants as Array<Record<string, unknown>>) ?? []).filter((r) => {
+                                  const rid = String(r.id ?? "");
+                                  if (!rid || seenRestIds.has(rid)) return false;
+                                  seenRestIds.add(rid);
+                                  return true;
+                                });
+                                if (rests.length === 0) return null;
                                 return (
                                   <div key={ci} className="mt-3 grid gap-2 sm:grid-cols-3">
                                     {rests.map((r) => {
@@ -1015,6 +1023,7 @@ export default function App() {
                                           </div>
                                           {topDish && (
                                             <button
+                                              title={String(topDish.name ?? "")}
                                               onClick={() => void handleQuickAddDish(String(topDish.dishId))}
                                               className="mt-2 flex w-full items-center justify-center gap-1 rounded-lg bg-white border border-stone-200 py-1 text-[10.5px] font-bold text-orange-700 hover:bg-orange-50 hover:border-orange-200 transition"
                                             >
@@ -1118,7 +1127,8 @@ export default function App() {
                               }
 
                               return null;
-                            })}
+                            });
+                            })()}
                           </div>
                         </>
                       ) : (

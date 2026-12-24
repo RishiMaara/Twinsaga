@@ -412,6 +412,15 @@ export async function runGenieTurn(input: GenieChatInput): Promise<GenieChatOutp
   let askedClarifyingQuestion = false;
   let inputTokens = 0;
   let outputTokens = 0;
+  const seenRestaurantCardIds = new Set<string>();
+  const READ_ONLY_MCP_TOOLS = new Set([
+    "search_restaurants",
+    "get_menu",
+    "view_cart",
+    "get_profile",
+    "get_order_history",
+    "track_order",
+  ]);
 
   const client = await connectMcpClient(mcpUrl, bearerToken);
 
@@ -531,9 +540,19 @@ export async function runGenieTurn(input: GenieChatInput): Promise<GenieChatOutp
       cards.push(card);
       onEvent?.({ type: "card", data: card });
     } else if (!parsed.isError && name === "search_restaurants") {
-      const rests = Array.isArray(parsed.data.restaurants) ? parsed.data.restaurants.slice(0, 3) : [];
-      if (rests.length > 0) {
-        const card = { type: "restaurant_suggestions", restaurants: rests };
+      const rawRests = Array.isArray(parsed.data.restaurants)
+        ? (parsed.data.restaurants as Array<Record<string, unknown>>)
+        : [];
+      const uniqueRests: Array<Record<string, unknown>> = [];
+      for (const r of rawRests) {
+        const rid = String(r.id ?? "");
+        if (!rid || seenRestaurantCardIds.has(rid)) continue;
+        seenRestaurantCardIds.add(rid);
+        uniqueRests.push(r);
+        if (uniqueRests.length >= 3) break;
+      }
+      if (uniqueRests.length > 0) {
+        const card = { type: "restaurant_suggestions", restaurants: uniqueRests };
         cards.push(card);
         onEvent?.({ type: "card", data: card });
       }
@@ -795,8 +814,12 @@ export async function runGenieTurn(input: GenieChatInput): Promise<GenieChatOutp
         const fnCalls = parts.filter((p) => p.functionCall);
         if (fnCalls.length > 0) {
           contents.push({ role: "model", parts });
-          const fnResponses = [];
-          for (const fc of fnCalls) {
+          // Run read-only MCP lookups in parallel for snappier turn latency;
+          // keep any mutating batch strictly sequential for deterministic cart/order state.
+          const allReadOnly =
+            fnCalls.length > 1 &&
+            fnCalls.every((fc) => READ_ONLY_MCP_TOOLS.has(fc.functionCall!.name));
+          const execOne = async (fc: (typeof fnCalls)[number]) => {
             const call = fc.functionCall!;
             const result = await callMcpTool(call.name, call.args ?? {});
             const compacted =
@@ -834,7 +857,15 @@ export async function runGenieTurn(input: GenieChatInput): Promise<GenieChatOutp
               response: { result: compacted },
             };
             if (call.id) fnResp.id = call.id;
-            fnResponses.push({ functionResponse: fnResp });
+            return { functionResponse: fnResp };
+          };
+          const fnResponses = allReadOnly
+            ? await Promise.all(fnCalls.map((fc) => execOne(fc)))
+            : [];
+          if (!allReadOnly) {
+            for (const fc of fnCalls) {
+              fnResponses.push(await execOne(fc));
+            }
           }
           contents.push({ role: "user", parts: fnResponses });
           continue;
