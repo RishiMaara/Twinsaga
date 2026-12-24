@@ -1,0 +1,11 @@
+node_modules
+.pglite
+.env
+.env.local
+.git
+.gitignore
+dist
+build
+coverage
+*.log
+packages/evals/results/latest-tmp*
