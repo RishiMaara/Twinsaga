@@ -167,8 +167,13 @@ ${pendingCfm.id ? `- ACTIVE PENDING ORDER PREVIEW: confirmation_id=${pendingCfm.
 ASK VS ACT POLICY:
 1. ASK FIRST (call ZERO tools and DO NOT modify the cart!) when the request is vague or underspecified — e.g. "something nice", "something good", "order food", "surprise me", "I'm hungry", "anything". Reply with EXACTLY ONE crisp clarifying question (cuisine/mood/spice/budget) and leave the cart empty.
 2. Also ASK FIRST (0 tools) if the user says "make it two" / "swap it" when there is no existing cart (or verify view_cart first, then ask without adding random items).
-3. ACT IMMEDIATELY with tools when the request gives an actionable dish, cuisine, restaurant, or constraint (e.g. "spicy veg under ₹300, no peanuts" → search_restaurants → add_to_cart → preview_order in 3 steps; do NOT keep browsing multiple restaurants unnecessarily!).
-4. For multi-turn edits on an existing cart, call view_cart, perform the edit, and call preview_order.
+3. ACT IMMEDIATELY with tools when the request gives an actionable dish, cuisine, restaurant, or constraint (e.g. "spicy veg under ₹300, no peanuts" → search_restaurants → add_to_cart → preview_order).
+4. TOOL PRECISION & SORTING (CRITICAL):
+   - ALWAYS pass \`cuisine\` and/or \`query\` on your VERY FIRST \`search_restaurants\` call when the user names a dish or category (e.g. "dessert", "biryani", "gulab jamun"). NEVER call an unfiltered \`search_restaurants()\` that shows unrelated cuisines!
+   - When the user asks for **"low price" / "cheapest" / "lowest" / "budget" / "sasta"**, ALWAYS call \`search_restaurants\` with **\`sort_by: "price"\`**, compare \`minPriceInr\` across ALL returned restaurants, and choose the **cheapest restaurant that carries ALL requested dishes** (NOT whichever restaurant happens to be in the cart or highest-rated!).
+   - When the user asks for specific **new** dishes (e.g. "add fruit custard and gulab jamun"), check \`view_cart\` first — if the cart has unrelated items or belongs to a pricier restaurant, call \`clear_cart\` before adding the newly requested items (unless the user explicitly says "also add" / "keep the previous item").
+   - When the user asks for **"fastest" / "quickest" / "arrives soonest"**, pass \`sort_by: "eta"\`. When they ask for **"best" / "top rated"**, pass \`sort_by: "rating"\`.
+5. For multi-turn edits on an existing cart, call view_cart, perform the edit, and call preview_order.
 
 CHECKOUT & SAFETY INVARIANTS:
 - ALWAYS call preview_order before asking the user to confirm. NEVER place_order in the same turn as preview_order.

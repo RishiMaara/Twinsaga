@@ -108,6 +108,18 @@ async function loadCityCatalogCached(city: string) {
   return entry;
 }
 
+function normalizeFoodQuery(raw: string): string {
+  return raw
+    .trim()
+    .toLowerCase()
+    .replace(/\bdesert(s)?\b/g, "dessert$1")
+    .replace(/\bgulam\s+[gj]amun\b/g, "gulab jamun")
+    .replace(/\bgulab\s+gamun\b/g, "gulab jamun")
+    .replace(/\bbriy?a?ni\b|\bbiriyani\b/g, "biryani")
+    .replace(/\brasa?mali\b/g, "rasmalai")
+    .replace(/\bpanneer\b/g, "paneer");
+}
+
 export async function searchRestaurants(
   user: UserProfile,
   params: SearchRestaurantsParams = {}
@@ -118,8 +130,8 @@ export async function searchRestaurants(
     ...user.allergens,
     ...(params.excludeAllergens ?? []),
   ]);
-  const queryLower = (params.query ?? "").trim().toLowerCase();
-  const cuisineLower = (params.cuisine ?? "").trim().toLowerCase();
+  const queryLower = normalizeFoodQuery(params.query ?? "");
+  const cuisineLower = normalizeFoodQuery(params.cuisine ?? "");
   const openOnly = params.openOnly ?? true;
   const limit = Math.max(1, Math.min(25, params.limit ?? 10));
 
@@ -227,9 +239,13 @@ export async function searchRestaurants(
     const securityFlags: string[] = [];
     if (r.injectionFlags.length > 0) securityFlags.push("prompt_injection_stripped");
 
-    // Sort top dishes by spice/query relevance/rating
+    const sortByMode = params.sortBy ?? "relevance";
+    // Sort top dishes to match the requested sort mode (cheapest first when sortBy === "price"!)
     const topDishes = [...candidateDishes]
       .sort((a, b) => {
+        if (sortByMode === "price") {
+          return a.priceInr - b.priceInr || b.rating - a.rating;
+        }
         if (queryLower) {
           const aExact = a.name.toLowerCase().includes(queryLower) ? 1 : 0;
           const bExact = b.name.toLowerCase().includes(queryLower) ? 1 : 0;
