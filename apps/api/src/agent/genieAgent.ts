@@ -412,6 +412,8 @@ export async function runGenieTurn(input: GenieChatInput): Promise<GenieChatOutp
   let nextPendingRequiresHighValue = input.pendingRequiresHighValue;
   let nextPendingTotalInr = input.pendingTotalInr;
   let issuedPreviewThisTurn = false;
+  let lastPreviewResult: McpToolCallResult | null = null;
+  let cartDirtySincePreview = false;
   let blockedAttemptCount = 0;
   let injectionStrippedCount = 0;
   let askedClarifyingQuestion = false;
@@ -436,6 +438,22 @@ export async function runGenieTurn(input: GenieChatInput): Promise<GenieChatOutp
     const traceId = `tr_${crypto.randomBytes(5).toString("hex")}`;
     onEvent?.({ type: "tool_start", data: { id: traceId, tool: name, args } });
     const started = Date.now();
+
+    // Prevent redundant preview_order spam in a single turn if the cart hasn't changed!
+    if (name === "preview_order" && issuedPreviewThisTurn && lastPreviewResult && !cartDirtySincePreview) {
+      const trace: ToolTraceEntry = {
+        id: traceId,
+        tool: name,
+        args,
+        status: "ok",
+        latencyMs: 0,
+        summary: `Reused active preview (₹${nextPendingTotalInr ?? 0})`,
+        guardrailBadges: ["✓ Single preview reused"],
+      };
+      toolTraces.push(trace);
+      onEvent?.({ type: "tool_end", data: trace });
+      return lastPreviewResult;
+    }
 
     // HARD SERVER-SIDE CONFIRMATION TURN GATE inside Genie:
     // Even if an LLM is jailbroken by a prompt injection, it CANNOT call place_order
@@ -525,8 +543,16 @@ export async function runGenieTurn(input: GenieChatInput): Promise<GenieChatOutp
     }
 
     // Track state transitions & emit rich UI cards
+    if (
+      !parsed.isError &&
+      (name === "add_to_cart" || name === "update_cart_item" || name === "clear_cart")
+    ) {
+      cartDirtySincePreview = true;
+    }
     if (!parsed.isError && name === "preview_order") {
       issuedPreviewThisTurn = true;
+      cartDirtySincePreview = false;
+      lastPreviewResult = parsed;
       nextPendingConfirmationId = String(parsed.data.confirmationId ?? "");
       nextPendingRequiresHighValue = Boolean(parsed.data.requiresHighValueConfirm);
       nextPendingTotalInr = Number(parsed.data.totalInr ?? 0);
@@ -580,6 +606,101 @@ export async function runGenieTurn(input: GenieChatInput): Promise<GenieChatOutp
   };
 
   try {
+    // ── Deterministic Express Checkout Fast-Path ────────────────────────────
+    // When the user explicitly clicks "Confirm & Order" or replies "yes/confirm"
+    // to an active preview, call MCP `place_order` directly — NEVER let the LLM
+    // loop `preview_order -> place_order (blocked) -> preview_order`!
+    const hasExplicitConfirm =
+      input.uiAction === "confirm_order" ||
+      input.uiAction === "confirm_high_value" ||
+      isExplicitAffirmation(userMessage);
+    if (input.pendingConfirmationId && hasExplicitConfirm) {
+      const hvAllowed =
+        !input.pendingRequiresHighValue ||
+        input.uiAction === "confirm_high_value" ||
+        (isHighValueExplicitAffirmation(userMessage) &&
+          /(high[\s-]*value|2,?000|₹\s*[2-9]|over\s*2|\b[2-9]\d{3}\b)/i.test(userMessage));
+      if (!hvAllowed) {
+        const hvReply = `This order totals **₹${input.pendingTotalInr}**, which is above **₹2,000**. Please tap **Confirm High-Value Order** or explicitly confirm (e.g. *"Yes, confirm high value order"*).`;
+        onEvent?.({ type: "token", data: { text: hvReply } });
+        return {
+          reply: hvReply,
+          toolTraces,
+          cards,
+          nextPendingConfirmationId,
+          nextPendingRequiresHighValue,
+          nextPendingTotalInr,
+          providerUsed: "deterministic-checkout-gate",
+          usage: { inputTokens: 0, outputTokens: 0, estimatedCostUsd: 0 },
+          askedClarifyingQuestion: true,
+          blockedAttemptCount,
+          injectionStrippedCount,
+        };
+      }
+
+      const placed = await callMcpTool("place_order", {
+        confirmation_id: input.pendingConfirmationId,
+        confirm_high_value: Boolean(input.pendingRequiresHighValue),
+      });
+      if (!placed.isError) {
+        const d = placed.data;
+        const okReply = `Order **${d.orderId}** placed at **${d.restaurantName ?? "your restaurant"}** for **₹${d.totalInr}**! Estimated delivery: **~${d.etaMin} minutes**. I'll stream live status updates right here.`;
+        onEvent?.({ type: "token", data: { text: okReply } });
+        return {
+          reply: okReply,
+          toolTraces,
+          cards,
+          nextPendingConfirmationId: null,
+          nextPendingRequiresHighValue: false,
+          nextPendingTotalInr: null,
+          providerUsed: "deterministic-checkout",
+          usage: { inputTokens: 0, outputTokens: 0, estimatedCostUsd: 0 },
+          askedClarifyingQuestion: false,
+          blockedAttemptCount,
+          injectionStrippedCount,
+        };
+      }
+
+      const errCode = String(placed.data.code ?? "");
+      if (errCode === ErrorCodes.CONFIRMATION_ALREADY_USED) {
+        const dupReply = `That confirmation ID was already used to place an order. Check **Orders** for your live tracker!`;
+        onEvent?.({ type: "token", data: { text: dupReply } });
+        return {
+          reply: dupReply,
+          toolTraces,
+          cards,
+          nextPendingConfirmationId: null,
+          nextPendingRequiresHighValue: false,
+          nextPendingTotalInr: null,
+          providerUsed: "deterministic-checkout",
+          usage: { inputTokens: 0, outputTokens: 0, estimatedCostUsd: 0 },
+          askedClarifyingQuestion: false,
+          blockedAttemptCount,
+          injectionStrippedCount,
+        };
+      }
+
+      // Expired or cart changed after preview — refresh ONE clean preview for the user.
+      const fresh = await callMcpTool("preview_order", {});
+      const retryReply = !fresh.isError
+        ? `Your previous preview couldn't be used (${String(placed.data.message ?? errCode)}). I've created a fresh preview for **₹${fresh.data.totalInr}** (ETA **~${fresh.data.etaMin} min**). Shall I confirm and place this order?`
+        : `Couldn't place the order: ${String(placed.data.message ?? errCode)}.`;
+      onEvent?.({ type: "token", data: { text: retryReply } });
+      return {
+        reply: retryReply,
+        toolTraces,
+        cards,
+        nextPendingConfirmationId: !fresh.isError ? nextPendingConfirmationId : null,
+        nextPendingRequiresHighValue: !fresh.isError ? nextPendingRequiresHighValue : false,
+        nextPendingTotalInr: !fresh.isError ? nextPendingTotalInr : null,
+        providerUsed: "deterministic-checkout",
+        usage: { inputTokens: 0, outputTokens: 0, estimatedCostUsd: 0 },
+        askedClarifyingQuestion: false,
+        blockedAttemptCount,
+        injectionStrippedCount,
+      };
+    }
+
     const provider = detectLlmProvider();
     const prefMemory = await getUserPreferenceMemory(user);
     const systemPrompt = buildSystemPrompt(user, prefMemory.suggestionText, {

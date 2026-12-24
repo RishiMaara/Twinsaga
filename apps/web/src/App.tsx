@@ -1040,6 +1040,10 @@ export default function App() {
 
                             {(() => {
                               const seenRestIds = new Set<string>();
+                              const lastPreviewIdx = (msg.cards ?? []).reduce(
+                                (last, c, idx) => (c.type === "order_preview" ? idx : last),
+                                -1
+                              );
                               return msg.cards?.map((card, ci) => {
                               if (card.type === "restaurant_suggestions") {
                                 const rests = ((card.restaurants as Array<Record<string, unknown>>) ?? []).filter((r) => {
@@ -1122,6 +1126,7 @@ export default function App() {
                               }
 
                               if (card.type === "order_preview") {
+                                if (ci !== lastPreviewIdx) return null;
                                 const items = (card.items as Array<Record<string, unknown>>) ?? [];
                                 const reqHV = Boolean(card.requiresHighValueConfirm);
                                 const cfmId = String(card.confirmationId ?? "");
