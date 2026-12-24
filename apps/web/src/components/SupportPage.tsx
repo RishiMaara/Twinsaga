@@ -49,13 +49,16 @@ export const SupportPage: React.FC<{ orders: OrderSummary[] }> = ({ orders }) =>
     transactions: Array<{ id: string; orderId: string | null; kind: string; amountInr: number; reason: string; createdAt: string }>;
   } | null>(() => walletCacheByToken.get(tokenKey) ?? null);
   const [tickets, setTickets] = useState<Ticket[]>(() => ticketsCacheByToken.get(tokenKey) ?? []);
-  const [activeTicketId, setActiveTicketId] = useState<string | null>(null);
+  const [activeTicketId, setActiveTicketId] = useState<string | null>(
+    () => ticketsCacheByToken.get(tokenKey)?.[0]?.id ?? null
+  );
   const [selectedOrder, setSelectedOrder] = useState<OrderSummary | null>(null);
 
   const [replyText, setReplyText] = useState("");
   const [replyPhotos, setReplyPhotos] = useState<Array<{ name: string; dataUrl: string }>>([]);
   const [partialAmt, setPartialAmt] = useState("");
-  const [opsNote, setOpsNote] = useState("Verified photo evidence and kitchen dispatch record.");
+  const [opsNote, setOpsNote] = useState("");
+  const [panelError, setPanelError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
 
@@ -65,6 +68,12 @@ export const SupportPage: React.FC<{ orders: OrderSummary[] }> = ({ orders }) =>
     ticketsCacheByToken.set(tokenKey, t.tickets);
     setWallet(w);
     setTickets(t.tickets);
+    // Auto-select newest ticket so the right detail pane is never an awkward blank box!
+    if (t.tickets.length > 0) {
+      setActiveTicketId((prev) =>
+        prev && t.tickets.some((x) => x.id === prev) ? prev : t.tickets[0].id
+      );
+    }
   };
 
   useEffect(() => {
@@ -79,17 +88,45 @@ export const SupportPage: React.FC<{ orders: OrderSummary[] }> = ({ orders }) =>
     setTimeout(() => setToast(null), 3000);
   };
 
+  const patchTicket = (updated: Ticket) => {
+    setTickets((prev) => {
+      const next = prev.map((t) => (t.id === updated.id ? updated : t));
+      ticketsCacheByToken.set(tokenKey, next);
+      return next;
+    });
+  };
+
   const handleSendReply = async () => {
     if (!activeTicket || (!replyText.trim() && replyPhotos.length === 0)) return;
+    setPanelError(null);
+    const body = replyText.trim();
+    const attached = replyPhotos;
+    const prevSnapshot = activeTicket;
+    // Optimistic instant message bubble (0ms!)
+    const optimisticMsg: Ticket["messages"][number] = {
+      id: `tmp_${Date.now()}`,
+      senderRole: "CUSTOMER",
+      senderName: "You",
+      body,
+      photos: attached,
+      createdAt: new Date().toISOString(),
+    };
+    patchTicket({ ...activeTicket, messages: [...activeTicket.messages, optimisticMsg] });
+    setReplyText("");
+    setReplyPhotos([]);
     setBusy(true);
     try {
-      await api.addTicketMessage(activeTicket.id, { body: replyText.trim(), photos: replyPhotos });
-      setReplyText("");
-      setReplyPhotos([]);
-      await load();
-      flash("Reply sent to support specialist.");
+      const res = await api.addTicketMessage(activeTicket.id, { body, photos: attached });
+      // Update ONLY this single ticket (no redundant full-list re-download!)
+      if (res.ticket) patchTicket(res.ticket as unknown as Ticket);
+      flash("Reply sent.");
     } catch (e) {
-      flash(e instanceof Error ? e.message : "Failed to send reply.");
+      patchTicket(prevSnapshot);
+      setReplyText(body);
+      setReplyPhotos(attached);
+      const msg = e instanceof Error ? e.message : "Failed to send reply.";
+      setPanelError(msg);
+      flash(msg);
     } finally {
       setBusy(false);
     }
@@ -97,17 +134,49 @@ export const SupportPage: React.FC<{ orders: OrderSummary[] }> = ({ orders }) =>
 
   const handleOpsDecision = async (decision: "APPROVE_FULL" | "APPROVE_PARTIAL" | "REQUEST_INFO" | "REJECT") => {
     if (!activeTicket) return;
+    setPanelError(null);
+    const amt = Number(partialAmt);
+    if (decision === "APPROVE_PARTIAL") {
+      if (!Number.isFinite(amt) || amt <= 0) {
+        setPanelError("Enter a positive partial refund amount (₹1 or more).");
+        return;
+      }
+      if (amt > activeTicket.remainingRefundableInr) {
+        setPanelError(`Partial refund cannot exceed remaining cap (₹${activeTicket.remainingRefundableInr}).`);
+        return;
+      }
+    }
+    const defaultNoteByDecision: Record<typeof decision, string> = {
+      APPROVE_FULL: "Verified photo evidence and kitchen dispatch record.",
+      APPROVE_PARTIAL: `Verified partial claim and approved ₹${amt} wallet credit.`,
+      REQUEST_INFO: "Could you share a clearer photo of the bill and packaging?",
+      REJECT: "Claim could not be verified against kitchen dispatch records.",
+    };
     setBusy(true);
     try {
       const res = await api.reviewTicket(activeTicket.id, {
         decision,
-        partialAmountInr: decision === "APPROVE_PARTIAL" ? Number(partialAmt || 0) : undefined,
-        note: opsNote.trim() || "Reviewed by Ops",
+        partialAmountInr: decision === "APPROVE_PARTIAL" ? amt : undefined,
+        note: opsNote.trim() || defaultNoteByDecision[decision],
       });
-      await load();
+      // Patch ONLY this ticket directly — zero 4 MB re-download!
+      if (res.ticket) patchTicket(res.ticket as unknown as Ticket);
+      setOpsNote("");
+      setPartialAmt("");
+      if (res.wallet) {
+        setWallet((prev) => (prev ? { ...prev, balanceInr: res.wallet.balanceInr } : prev));
+        if (decision === "APPROVE_FULL" || decision === "APPROVE_PARTIAL") {
+          void api.getWallet().then((w) => {
+            walletCacheByToken.set(tokenKey, w);
+            setWallet(w);
+          });
+        }
+      }
       flash(`Ops decision applied: ${decision} (Wallet: ₹${res.wallet.balanceInr})`);
     } catch (e) {
-      flash(e instanceof Error ? e.message : "Decision failed.");
+      const msg = e instanceof Error ? e.message : "Decision failed.";
+      setPanelError(msg);
+      flash(msg);
     } finally {
       setBusy(false);
     }
@@ -211,12 +280,13 @@ export const SupportPage: React.FC<{ orders: OrderSummary[] }> = ({ orders }) =>
 
         {/* Tickets List + Active Discussion Thread */}
         {tickets.length > 0 && (
-          <div className="grid gap-5 lg:grid-cols-5">
-            <div className="space-y-2 lg:col-span-2">
-              <h2 className="text-xs font-bold uppercase tracking-wider text-stone-500">
-                Support Tickets ({tickets.length})
-              </h2>
-              {tickets.map((t) => {
+          <section className="space-y-3">
+            <h2 className="text-xs font-bold uppercase tracking-wider text-stone-500">
+              Support Tickets ({tickets.length})
+            </h2>
+            <div className="grid items-start gap-5 lg:grid-cols-5">
+              <div className="space-y-2.5 lg:col-span-2">
+                {tickets.map((t) => {
                 const selected = activeTicketId === t.id;
                 return (
                   <button
@@ -339,6 +409,12 @@ export const SupportPage: React.FC<{ orders: OrderSummary[] }> = ({ orders }) =>
                     <input
                       value={replyText}
                       onChange={(e) => setReplyText(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter" && !e.shiftKey) {
+                          e.preventDefault();
+                          void handleSendReply();
+                        }
+                      }}
                       placeholder={
                         replyPhotos.length > 0
                           ? `${replyPhotos.length} photo(s) attached — add message...`
@@ -347,13 +423,19 @@ export const SupportPage: React.FC<{ orders: OrderSummary[] }> = ({ orders }) =>
                       className="flex-1 rounded-xl border border-stone-200 px-3 py-2 text-xs outline-none focus:border-orange-500"
                     />
                     <button
-                      disabled={busy}
+                      disabled={busy || (!replyText.trim() && replyPhotos.length === 0)}
                       onClick={() => void handleSendReply()}
                       className="rounded-xl bg-stone-900 p-2 text-white hover:bg-orange-600 disabled:opacity-50"
                     >
                       <Send className="h-4 w-4" />
                     </button>
                   </div>
+
+                  {panelError && (
+                    <div className="rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-xs font-semibold text-red-700">
+                      {panelError}
+                    </div>
+                  )}
 
                   {/* Demo Ops Review Simulator (only shown for open tickets!) */}
                   {!["APPROVED_REFUNDED", "PARTIAL_REFUNDED", "REJECTED", "AUTO_RESOLVED"].includes(activeTicket.status) && (
@@ -364,7 +446,7 @@ export const SupportPage: React.FC<{ orders: OrderSummary[] }> = ({ orders }) =>
                       <input
                         value={opsNote}
                         onChange={(e) => setOpsNote(e.target.value)}
-                        placeholder="Specialist verification note..."
+                        placeholder="Optional note (auto-fills a contextual message per action)..."
                         className="w-full rounded-lg border border-indigo-200 bg-white px-2.5 py-1.5 text-xs outline-none"
                       />
                       <div className="flex flex-wrap items-center gap-2">
@@ -379,15 +461,24 @@ export const SupportPage: React.FC<{ orders: OrderSummary[] }> = ({ orders }) =>
                         <div className="flex items-center gap-1">
                           <input
                             type="number"
-                            placeholder="₹ amt"
+                            min={1}
+                            max={activeTicket.remainingRefundableInr}
+                            step="1"
+                            placeholder={`₹1–${Math.floor(activeTicket.remainingRefundableInr)}`}
                             value={partialAmt}
-                            onChange={(e) => setPartialAmt(e.target.value)}
-                            className="w-16 rounded-lg border border-indigo-200 bg-white px-2 py-1 text-[11px]"
+                            onChange={(e) => {
+                              setPanelError(null);
+                              setPartialAmt(e.target.value);
+                            }}
+                            className="w-24 rounded-lg border border-indigo-200 bg-white px-2 py-1 text-[11px]"
                           />
                           <button
-                            disabled={busy || !partialAmt}
+                            disabled={
+                              busy ||
+                              !(Number(partialAmt) > 0 && Number(partialAmt) <= activeTicket.remainingRefundableInr)
+                            }
                             onClick={() => void handleOpsDecision("APPROVE_PARTIAL")}
-                            className="rounded-lg border border-emerald-300 bg-white px-2.5 py-1.5 text-[11px] font-bold text-emerald-800 hover:bg-emerald-50 disabled:opacity-50"
+                            className="rounded-lg border border-emerald-300 bg-white px-2.5 py-1.5 text-[11px] font-bold text-emerald-800 hover:bg-emerald-50 disabled:opacity-45"
                           >
                             Partial
                           </button>
@@ -412,12 +503,13 @@ export const SupportPage: React.FC<{ orders: OrderSummary[] }> = ({ orders }) =>
                   )}
                 </div>
               ) : (
-                <div className="flex h-full items-center justify-center rounded-2xl border border-dashed border-stone-200 bg-white p-10 text-xs text-stone-400">
+                <div className="flex min-h-[112px] items-center justify-center rounded-2xl border border-dashed border-stone-200 bg-white p-8 text-xs text-stone-400">
                   Select a ticket on the left to inspect evidence, chat, or run Ops review.
                 </div>
               )}
             </div>
-          </div>
+            </div>
+          </section>
         )}
 
         {/* Policies */}

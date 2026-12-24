@@ -390,12 +390,12 @@ export async function reportOrderIssue(
     );
   }
 
-  // Description check for NOT_DELIVERED
+  // Require a clear issue description for ALL claim types so Ops can investigate properly!
   const cleanDesc = (input.description ?? "").trim();
-  if (input.issueType === "NOT_DELIVERED" && cleanDesc.length < 10) {
+  if (cleanDesc.length < 10) {
     throw new TwiggyError(
       ErrorCodes.VALIDATION_ERROR,
-      "Please briefly explain what happened (at least 10 characters, e.g., delivery instructions, call attempts, or whether OTP was shared).",
+      "Please briefly describe what happened (at least 10 characters) so our support specialist can review your claim.",
       400
     );
   }

@@ -20,12 +20,44 @@ export function readFilesAsDataUrls(files: FileList | null): Promise<Array<{ nam
     list.map(
       (f) =>
         new Promise<{ name: string; dataUrl: string }>((resolve, reject) => {
-          if (f.size > 1_100_000) {
-            reject(new Error(`${f.name} exceeds 1 MB. Please choose a smaller photo.`));
+          if (f.size > 10_000_000) {
+            reject(new Error(`${f.name} exceeds 10 MB. Please choose a smaller photo.`));
             return;
           }
           const reader = new FileReader();
-          reader.onload = () => resolve({ name: f.name, dataUrl: String(reader.result ?? "") });
+          reader.onload = () => {
+            const rawDataUrl = String(reader.result ?? "");
+            // Auto-compress photos via canvas (max 1024px, JPEG 0.72) so uploads stay ~50-90 KB
+            // and submit in <1s instead of sending multi-MB raw base64 blobs!
+            if (typeof Image === "undefined" || rawDataUrl.length < 120_000) {
+              resolve({ name: f.name, dataUrl: rawDataUrl });
+              return;
+            }
+            const img = new Image();
+            img.onload = () => {
+              const maxDim = 1024;
+              const scale = Math.min(1, maxDim / Math.max(img.width, img.height));
+              const w = Math.max(1, Math.round(img.width * scale));
+              const h = Math.max(1, Math.round(img.height * scale));
+              const canvas = document.createElement("canvas");
+              canvas.width = w;
+              canvas.height = h;
+              const ctx = canvas.getContext("2d");
+              if (!ctx) {
+                resolve({ name: f.name, dataUrl: rawDataUrl });
+                return;
+              }
+              ctx.drawImage(img, 0, 0, w, h);
+              const compressed = canvas.toDataURL("image/jpeg", 0.72);
+              const baseName = f.name.replace(/\.(png|webp|jpeg|jpg)$/i, "") || "evidence";
+              resolve({
+                name: `${baseName}.jpg`,
+                dataUrl: compressed.length < rawDataUrl.length ? compressed : rawDataUrl,
+              });
+            };
+            img.onerror = () => resolve({ name: f.name, dataUrl: rawDataUrl });
+            img.src = rawDataUrl;
+          };
           reader.onerror = () => reject(new Error(`Could not read ${f.name}`));
           reader.readAsDataURL(f);
         })
@@ -73,8 +105,8 @@ export const ReportIssueModal: React.FC<{
       setError(`Please upload at least 1 photo for ${selectedSpec.label}.`);
       return;
     }
-    if (issueType === "NOT_DELIVERED" && desc.trim().length < 10) {
-      setError("Please describe what happened (at least 10 characters) so Ops can investigate.");
+    if (desc.trim().length < 10) {
+      setError("Please describe what happened (at least 10 characters) so the support executive can verify your claim.");
       return;
     }
     setBusy(true);
@@ -82,7 +114,7 @@ export const ReportIssueModal: React.FC<{
       const res = await api.reportOrderIssue({
         orderId: order.orderId,
         issueType,
-        description: desc.trim() || undefined,
+        description: desc.trim(),
         affectedDishIds: needsDishPicker ? selectedDishes : undefined,
         evidencePhotos: photos,
       });
@@ -97,8 +129,9 @@ export const ReportIssueModal: React.FC<{
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-4 backdrop-blur-sm">
-      <div className="max-h-[92vh] w-full max-w-lg overflow-y-auto rounded-2xl bg-white p-6 shadow-2xl">
-        <div className="mb-4 flex items-start justify-between gap-2">
+      <div className="flex max-h-[90vh] w-full max-w-lg flex-col overflow-hidden rounded-2xl bg-white shadow-2xl">
+        {/* Sticky Header */}
+        <div className="flex shrink-0 items-start justify-between gap-2 border-b border-stone-100 px-6 py-4">
           <div>
             <h3 className="text-lg font-extrabold text-stone-900">Submit Support Claim</h3>
             <p className="text-xs text-stone-500">
@@ -112,7 +145,7 @@ export const ReportIssueModal: React.FC<{
         </div>
 
         {result ? (
-          <div className="space-y-4">
+          <div className="flex-1 space-y-4 overflow-y-auto px-6 py-5">
             <div className="rounded-2xl border border-amber-200 bg-amber-50 p-4">
               <div className="flex items-center gap-2 text-sm font-extrabold text-amber-950">
                 <CheckCircle2 className="h-5 w-5 text-amber-600" />
@@ -143,21 +176,25 @@ export const ReportIssueModal: React.FC<{
             </button>
           </div>
         ) : (
-          <div className="space-y-4">
+          <>
+          <div className="flex-1 space-y-4 overflow-y-auto px-6 py-4">
             <div className="rounded-xl border border-stone-200 bg-stone-50 px-3 py-2 text-[11px] text-stone-600">
               <strong>Policy:</strong> Only <strong>1 support ticket per order</strong>. Refunds are issued <strong>only after verification</strong> (never blind instant payouts) and can never exceed what you paid.
             </div>
 
             <div className="grid gap-2 sm:grid-cols-2">
-              {ISSUES.map((iss) => {
+              {ISSUES.map((iss, idx) => {
                 const Icon = iss.icon;
                 const active = issueType === iss.key;
+                const isLastOdd = idx === ISSUES.length - 1 && ISSUES.length % 2 === 1;
                 return (
                   <button
                     key={iss.key}
                     type="button"
                     onClick={() => setIssueType(iss.key)}
                     className={`flex items-start gap-2.5 rounded-xl border p-2.5 text-left transition ${
+                      isLastOdd ? "sm:col-span-2" : ""
+                    } ${
                       active ? `${iss.tone} ring-2 ring-stone-900/10` : "border-stone-200 bg-stone-50/50 hover:bg-stone-100"
                     }`}
                   >
@@ -235,23 +272,35 @@ export const ReportIssueModal: React.FC<{
                 </div>
               )}
               <p className="mt-1.5 text-[10px] text-stone-400">
-                PNG/JPEG/WebP, max 1 MB each. Uploaded securely to the ticket for Ops verification.
+                PNG/JPEG/WebP — auto-compressed for fast upload (max 3 photos).
               </p>
             </div>
 
             <div>
-              <label className="mb-1 block text-xs font-semibold text-stone-600">
-                Describe what happened {issueType === "NOT_DELIVERED" && <span className="text-red-600">*</span>}
-              </label>
+              <div className="mb-1 flex items-center justify-between text-xs font-semibold text-stone-700">
+                <label>
+                  Describe what happened <span className="text-red-600">*Required</span>
+                </label>
+                <span
+                  className={`text-[10.5px] font-medium ${
+                    desc.trim().length >= 10 ? "text-emerald-600" : "text-stone-400"
+                  }`}
+                >
+                  {desc.trim().length}/10 min
+                </span>
+              </div>
               <textarea
-                rows={2}
+                rows={3}
                 value={desc}
                 onChange={(e) => setDesc(e.target.value)}
                 placeholder="e.g., Seal was broken, bill shows 2 items but only 1 was inside, OTP was never shared..."
                 className="w-full resize-none rounded-xl border border-stone-200 px-3 py-2 text-xs outline-none focus:border-orange-500"
               />
             </div>
+          </div>
 
+          {/* Sticky Footer */}
+          <div className="shrink-0 space-y-2.5 border-t border-stone-100 bg-white px-6 py-4">
             {error && (
               <div className="rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-xs font-medium text-red-700">
                 {error}
@@ -259,13 +308,14 @@ export const ReportIssueModal: React.FC<{
             )}
 
             <button
-              disabled={busy}
+              disabled={busy || desc.trim().length < 10 || (selectedSpec.photoReq && photos.length === 0)}
               onClick={() => void handleSubmit()}
-              className="w-full rounded-xl bg-orange-600 py-2.5 text-sm font-bold text-white hover:bg-orange-700 disabled:opacity-50"
+              className="w-full rounded-xl bg-orange-600 py-2.5 text-sm font-bold text-white transition hover:bg-orange-700 disabled:opacity-45"
             >
               {busy ? "Submitting for review..." : "Submit Claim for Specialist Review"}
             </button>
           </div>
+          </>
         )}
       </div>
     </div>
