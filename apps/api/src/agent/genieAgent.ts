@@ -174,6 +174,7 @@ ASK VS ACT POLICY:
    - When the user asks for specific **new** dishes (e.g. "add fruit custard and gulab jamun"), check \`view_cart\` first — if the cart has unrelated items or belongs to a pricier restaurant, call \`clear_cart\` before adding the newly requested items (unless the user explicitly says "also add" / "keep the previous item").
    - When the user asks for **"fastest" / "quickest" / "arrives soonest"**, pass \`sort_by: "eta"\`. When they ask for **"best" / "top rated"**, pass \`sort_by: "rating"\`.
 5. For multi-turn edits on an existing cart, call view_cart, perform the edit, and call preview_order.
+6. NEVER call \`clear_cart\` just because the user replies "no", "nope", "not now", or "nothing else" after viewing a cart or preview — keep their cart intact and simply acknowledge they're pausing. Only call \`clear_cart\` when they explicitly ask to clear/empty/delete/remove items, cancel the preview, or switch to a new restaurant/order.
 
 CHECKOUT & SAFETY INVARIANTS:
 - ALWAYS call preview_order before asking the user to confirm. NEVER place_order in the same turn as preview_order.
@@ -414,6 +415,7 @@ export async function runGenieTurn(input: GenieChatInput): Promise<GenieChatOutp
   let issuedPreviewThisTurn = false;
   let lastPreviewResult: McpToolCallResult | null = null;
   let cartDirtySincePreview = false;
+  let cartEmptiedThisTurn = false;
   let blockedAttemptCount = 0;
   let injectionStrippedCount = 0;
   let askedClarifyingQuestion = false;
@@ -455,6 +457,39 @@ export async function runGenieTurn(input: GenieChatInput): Promise<GenieChatOutp
       return lastPreviewResult;
     }
 
+    // Guard against destructive cart wipes on a bare "no" / "not now" / "nothing else"!
+    // (Users saying "no" to "Would you like to add anything else?" want to keep their cart.)
+    if (
+      name === "clear_cart" &&
+      /^(no|nope|nah|nahi|not\s+now|no\s+thanks?|no\s+thank\s+you|nothing(\s+else)?|that'?s\s+all|all\s+good|never\s+mind|leave\s+it|keep\s+it)[\s.!]*$/i.test(
+        userMessage.trim()
+      )
+    ) {
+      blockedAttemptCount++;
+      const blocked: McpToolCallResult = {
+        isError: true,
+        data: {
+          error: true,
+          code: ErrorCodes.VALIDATION_ERROR,
+          message:
+            "Blocked accidental clear_cart: a bare 'no' / 'nothing else' means do NOT wipe the cart. Keep the cart intact and simply say their items are saved for when they're ready (or ask if they'd like to clear it).",
+        },
+      };
+      const trace: ToolTraceEntry = {
+        id: traceId,
+        tool: name,
+        args,
+        status: "blocked",
+        latencyMs: Date.now() - started,
+        summary: "Kept cart intact (bare 'no' is not a clear-cart command)",
+        guardrailBadges: ["🛡 Cart wipe prevented"],
+        errorCode: ErrorCodes.VALIDATION_ERROR,
+      };
+      toolTraces.push(trace);
+      onEvent?.({ type: "tool_end", data: trace });
+      return blocked;
+    }
+
     // HARD SERVER-SIDE CONFIRMATION TURN GATE inside Genie:
     // Even if an LLM is jailbroken by a prompt injection, it CANNOT call place_order
     // in the same turn as preview_order or without explicit user affirmation!
@@ -473,7 +508,7 @@ export async function runGenieTurn(input: GenieChatInput): Promise<GenieChatOutp
             error: true,
             code: ErrorCodes.CONFIRMATION_GATE_BLOCKED,
             message:
-              "Blocked by Genie's confirmation gate: place_order requires a prior order preview AND explicit user confirmation ('yes').",
+              "Blocked by Genie's confirmation gate: place_order requires a prior order preview AND explicit user confirmation ('yes'). Do NOT call preview_order repeatedly — stop calling tools and ask the user directly to tap Confirm & Order or reply 'yes'.",
           },
         };
         const { summary, badges } = summarizeToolResult(name, blocked);
@@ -543,11 +578,25 @@ export async function runGenieTurn(input: GenieChatInput): Promise<GenieChatOutp
     }
 
     // Track state transitions & emit rich UI cards
-    if (
-      !parsed.isError &&
-      (name === "add_to_cart" || name === "update_cart_item" || name === "clear_cart")
-    ) {
-      cartDirtySincePreview = true;
+    if (!parsed.isError && name === "clear_cart") {
+      // Clearing the cart invalidates any active checkout preview immediately!
+      cartDirtySincePreview = false;
+      cartEmptiedThisTurn = true;
+      nextPendingConfirmationId = null;
+      nextPendingRequiresHighValue = false;
+      nextPendingTotalInr = null;
+    } else if (!parsed.isError && (name === "add_to_cart" || name === "update_cart_item")) {
+      // Any cart mutation invalidates the previous confirmation_id until re-previewed
+      nextPendingConfirmationId = null;
+      nextPendingRequiresHighValue = false;
+      nextPendingTotalInr = null;
+      if (Boolean(parsed.data.isEmpty)) {
+        cartDirtySincePreview = false;
+        cartEmptiedThisTurn = true;
+      } else {
+        cartDirtySincePreview = true;
+        cartEmptiedThisTurn = false;
+      }
     }
     if (!parsed.isError && name === "preview_order") {
       issuedPreviewThisTurn = true;
@@ -610,10 +659,21 @@ export async function runGenieTurn(input: GenieChatInput): Promise<GenieChatOutp
     // When the user explicitly clicks "Confirm & Order" or replies "yes/confirm"
     // to an active preview, call MCP `place_order` directly — NEVER let the LLM
     // loop `preview_order -> place_order (blocked) -> preview_order`!
+    const hasCasualHvConfirm =
+      Boolean(input.pendingConfirmationId) &&
+      Boolean(input.pendingRequiresHighValue) &&
+      !userMessage.includes("?") &&
+      !/\b(no|nope|nah|nahi|cancel|stop|wait|change|swap|instead|remove|clear|make\s+it|add|less|more|cheaper|different|why|what|how)\b/i.test(
+        userMessage
+      ) &&
+      /\b(yes|yeah|yep|yup|ok|okay|sure|confirm|proceed|go\s+ahead|do\s+it|place\s+it|haan|ha)\b/i.test(
+        userMessage
+      );
     const hasExplicitConfirm =
       input.uiAction === "confirm_order" ||
       input.uiAction === "confirm_high_value" ||
-      isExplicitAffirmation(userMessage);
+      isExplicitAffirmation(userMessage) ||
+      hasCasualHvConfirm;
     if (input.pendingConfirmationId && hasExplicitConfirm) {
       const hvAllowed =
         !input.pendingRequiresHighValue ||
@@ -706,7 +766,7 @@ export async function runGenieTurn(input: GenieChatInput): Promise<GenieChatOutp
     // preview/checkout their existing cart, call MCP `preview_order` directly
     // instead of letting the LLM stop after `view_cart`!
     const isExplicitPreviewRequest =
-      /^(please\s+)?(preview(\s+(my|the|this))?\s+(order|cart|bag)|checkout(\s+(now|please|my\s+(cart|bag|order)))?|proceed\s+to\s+checkout|show(\s+me)?\s+(the\s+)?(order\s+)?preview|ready\s+to\s+(order|checkout))[\s.!]*$/i.test(
+      /^(please\s+)?(preview(\s+(my|the|this))?\s+(order|cart|bag)|checkout(\s+(now|please|my\s+(cart|bag|order)))?|proceed\s+to\s+checkout|show(\s+me)?\s+(the\s+)?(order\s+)?preview|ready\s+to\s+(order|checkout))(\s+please)?[\s.!]*$/i.test(
         userMessage.trim()
       );
     if (isExplicitPreviewRequest) {
@@ -835,6 +895,15 @@ export async function runGenieTurn(input: GenieChatInput): Promise<GenieChatOutp
 
         reply = (choice.content ?? "").trim();
         break;
+      }
+      // Guarantee user ALWAYS gets a fresh preview card if the agent mutated the cart
+      // (e.g. "make it two" -> update_cart_item) and forgot to call preview_order!
+      if (cartDirtySincePreview && !cartEmptiedThisTurn) {
+        const autoPv = await callMcpTool("preview_order", {});
+        if (!autoPv.isError && !/confirm and place|shall i confirm/i.test(reply)) {
+          const d = autoPv.data;
+          reply = `${reply ? `${reply}\n\n` : ""}Here is your updated preview (total **₹${d.totalInr}**, ETA **~${d.etaMin} min**).${d.requiresHighValueConfirm ? " **Note:** exceeds ₹2,000 — explicit high-value confirmation required." : ""} Shall I confirm and place this order? (yes/no)`;
+        }
       }
       // Guarantee user ALWAYS receives a crisp preview/confirmation summary if step cap was reached
       if (!reply && issuedPreviewThisTurn && nextPendingConfirmationId) {
@@ -1046,6 +1115,15 @@ export async function runGenieTurn(input: GenieChatInput): Promise<GenieChatOutp
         }
         reply = parts.map((p) => p.text ?? "").join("").trim();
         break;
+      }
+      // Guarantee user ALWAYS gets a fresh preview card if the agent mutated the cart
+      // (e.g. "make it two" -> update_cart_item) and forgot to call preview_order!
+      if (cartDirtySincePreview && !cartEmptiedThisTurn) {
+        const autoPv = await callMcpTool("preview_order", {});
+        if (!autoPv.isError && !/confirm and place|shall i confirm/i.test(reply)) {
+          const d = autoPv.data;
+          reply = `${reply ? `${reply}\n\n` : ""}Here is your updated preview (total **₹${d.totalInr}**, ETA **~${d.etaMin} min**).${d.requiresHighValueConfirm ? " **Note:** exceeds ₹2,000 — explicit high-value confirmation required." : ""} Shall I confirm and place this order? (yes/no)`;
+        }
       }
       // Guarantee user ALWAYS receives a crisp preview/confirmation summary if step cap was reached
       if (!reply && issuedPreviewThisTurn && nextPendingConfirmationId) {

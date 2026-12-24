@@ -272,6 +272,9 @@ export async function initDatabase(options?: { dataDir?: string; inMemory?: bool
         connectionString: directUrl,
         connectionTimeoutMillis: 20_000,
       });
+      schemaClient.on("error", (err) => {
+        console.warn("[db] Schema client error:", err.message);
+      });
       await schemaClient.connect();
       try {
         await schemaClient.query(SCHEMA_SQL);
@@ -285,6 +288,15 @@ export async function initDatabase(options?: { dataDir?: string; inMemory?: bool
       keepAlive: true,
       idleTimeoutMillis: 120_000,
       connectionTimeoutMillis: 20_000,
+    });
+    // Prevent Neon scale-to-zero / idle or in-flight TCP ECONNRESET from crashing the Node process!
+    pgPool.on("error", (err) => {
+      console.warn("[db] Idle pool client error (will reconnect):", err.message);
+    });
+    pgPool.on("connect", (client) => {
+      client.on("error", (err) => {
+        console.warn("[db] Active pool client error:", err.message);
+      });
     });
     dbInstance = drizzlePg(pgPool, { schema });
     dbMode = "postgres";

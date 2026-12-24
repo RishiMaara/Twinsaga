@@ -444,9 +444,13 @@ export function evaluateDishSafety(
  * for placing an order (used by Genie's server-side turn gate).
  */
 export function isExplicitAffirmation(message: string): boolean {
+  // Reject negative/stop emojis immediately (`u` flag required so UTF-16 high surrogates don't match 👍!)
+  if (/[👎❌🚫🛑✋]/u.test(message)) return false;
   const cleaned = message
     .trim()
     .toLowerCase()
+    // Strip harmless affirmative emojis & skin-tone modifiers so "yes! 👍" works naturally
+    .replace(/[👍👌✅🙏💯🔥❤️😊😄😃🙂🎉🤝\u{1F3FB}-\u{1F3FF}\uFE0F]/gu, " ")
     .replace(/[.!?,]+/g, " ")
     .replace(/\s+/g, " ")
     .trim();
