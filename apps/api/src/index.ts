@@ -73,8 +73,22 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const WEB_DIST_DIR = path.resolve(__dirname, "../../web/dist");
 
 const app = express();
+app.disable("x-powered-by");
 const PORT = Number(process.env.PORT ?? 3000) || 3000;
 const HOST = process.env.HOST ?? "0.0.0.0";
+
+// Lightweight security headers (preserves microphone=(self) for Voice Ordering STT)
+app.use((req, res, next) => {
+  res.setHeader("X-Content-Type-Options", "nosniff");
+  res.setHeader("X-Frame-Options", "DENY");
+  res.setHeader("Referrer-Policy", "strict-origin-when-cross-origin");
+  res.setHeader("Cross-Origin-Opener-Policy", "same-origin");
+  res.setHeader("Permissions-Policy", "camera=(), geolocation=(), payment=(), microphone=(self)");
+  if (process.env.NODE_ENV === "production" || req.headers["x-forwarded-proto"] === "https") {
+    res.setHeader("Strict-Transport-Security", "max-age=31536000; includeSubDomains");
+  }
+  next();
+});
 
 app.use(
   cors({
@@ -101,11 +115,20 @@ app.use((req, res, next) => {
   res.setHeader("X-Request-Id", reqId);
   if (req.path.startsWith("/api/") || req.path.startsWith("/mcp")) {
     trackHttpRequest();
-    const key = String(req.ip ?? req.socket.remoteAddress ?? "anon");
+    const ip = String(req.ip ?? req.socket.remoteAddress ?? "anon");
+    const isInternalMcpLoopback =
+      req.path.startsWith("/mcp") &&
+      (ip === "127.0.0.1" || ip === "::1" || ip === "::ffff:127.0.0.1") &&
+      !req.headers["x-forwarded-for"];
+    const authHdr = typeof req.headers.authorization === "string" ? req.headers.authorization : "";
+    const key = authHdr
+      ? `tok:${crypto.createHash("sha256").update(authHdr).digest("hex").slice(0, 12)}`
+      : `ip:${ip}`;
+    const maxReqPerMin = isInternalMcpLoopback ? 2000 : 240;
     const now = Date.now();
     const windowMs = 60_000;
     const recent = (rateBuckets.get(key) ?? []).filter((ts) => now - ts < windowMs);
-    if (recent.length >= 240) {
+    if (recent.length >= maxReqPerMin) {
       trackRateLimit(key);
       res.status(429).json({
         error: "RATE_LIMITED",
@@ -748,6 +771,45 @@ app.get("/api/conversations/:id", requireAuth, async (req: AuthedRequest, res, n
       throw new TwiggyError(ErrorCodes.NOT_FOUND, "Conversation not found.", 404);
     }
     res.json({ conversation: convRows[0], messages: msgs });
+  } catch (err) {
+    next(err);
+  }
+});
+
+app.delete("/api/conversations/:id", requireAuth, async (req: AuthedRequest, res, next) => {
+  try {
+    const db = getDb();
+    const id = String(req.params.id);
+    const convRows = await db
+      .select({ id: schema.conversations.id })
+      .from(schema.conversations)
+      .where(and(eq(schema.conversations.id, id), eq(schema.conversations.userId, req.user!.id)))
+      .limit(1);
+    if (convRows.length === 0) {
+      throw new TwiggyError(ErrorCodes.NOT_FOUND, "Conversation not found.", 404);
+    }
+    await db.delete(schema.messages).where(eq(schema.messages.conversationId, id));
+    await db
+      .delete(schema.conversations)
+      .where(and(eq(schema.conversations.id, id), eq(schema.conversations.userId, req.user!.id)));
+    res.json({ deleted: true, id });
+  } catch (err) {
+    next(err);
+  }
+});
+
+app.delete("/api/conversations", requireAuth, async (req: AuthedRequest, res, next) => {
+  try {
+    const db = getDb();
+    const rows = await db
+      .select({ id: schema.conversations.id })
+      .from(schema.conversations)
+      .where(eq(schema.conversations.userId, req.user!.id));
+    for (const r of rows) {
+      await db.delete(schema.messages).where(eq(schema.messages.conversationId, r.id));
+    }
+    await db.delete(schema.conversations).where(eq(schema.conversations.userId, req.user!.id));
+    res.json({ deleted: true, count: rows.length });
   } catch (err) {
     next(err);
   }

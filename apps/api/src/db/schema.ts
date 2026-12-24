@@ -235,10 +235,24 @@ export const groupOrderItems = pgTable("group_order_items", {
   participantName: text("participant_name").notNull(),
   participantDiet: text("participant_diet").notNull().default("veg"),
   participantAllergens: jsonb("participant_allergens").$type<string[]>().notNull().default([]),
+  avatarId: text("avatar_id"),
   dishId: text("dish_id")
     .notNull()
     .references(() => dishes.id),
   quantity: integer("quantity").notNull().default(1),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+export const groupChatMessages = pgTable("group_chat_messages", {
+  id: text("id").primaryKey(),
+  groupOrderId: text("group_order_id")
+    .notNull()
+    .references(() => groupOrders.id, { onDelete: "cascade" }),
+  senderRole: text("sender_role").notNull(), // USER | GENIE
+  senderName: text("sender_name").notNull(),
+  avatarId: text("avatar_id"),
+  mood: text("mood"),
+  body: text("body").notNull(),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
 });
 

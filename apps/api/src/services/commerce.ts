@@ -17,7 +17,7 @@ import {
   type UserProfile,
 } from "@twiggy/shared";
 import { getDb, schema } from "../db/index.js";
-import { orderEventBus } from "./orderEvents.js";
+import { orderEventBus, syncOrderLifecycle } from "./orderEvents.js";
 import { creditWalletIdempotent, getOrderSupportContacts } from "./support.js";
 
 function computeCartHash(
@@ -108,6 +108,69 @@ async function loadCityCatalogCached(city: string) {
   return entry;
 }
 
+const OFFICIAL_CUISINES = [
+  "Biryani",
+  "Chinese",
+  "Desserts",
+  "Healthy",
+  "North Indian",
+  "Seafood",
+  "South Indian",
+  "Street Food",
+];
+
+function stripDishVariant(name: string): string {
+  return name.replace(/\s*\((Regular|Large|Special|Combo|Coastal|Small|Medium)\)\s*$/i, "").trim();
+}
+
+export async function getCityCatalogSnapshot(user: UserProfile): Promise<{
+  city: string;
+  openRestaurantCount: number;
+  availableCuisines: string[];
+  unavailableCuisines: string[];
+  safeBaseDishes: string[];
+}> {
+  const { restRows, dishRows } = await loadCityCatalogCached(user.city);
+  const openRests = restRows.filter((r) => r.isOpen);
+  const openRestIds = new Set(openRests.map((r) => r.id));
+  const cuisineSet = new Set<string>();
+  for (const r of openRests) {
+    for (const c of r.cuisineTags ?? []) {
+      if (c && c.trim()) cuisineSet.add(c.trim());
+    }
+  }
+  const availableCuisines = [...cuisineSet].sort();
+  const unavailableCuisines = OFFICIAL_CUISINES.filter((c) => !cuisineSet.has(c));
+
+  const userDiet = normalizeDiet(user.diet);
+  const excludedAllergens = normalizeAllergens(user.allergens);
+  const baseDishSet = new Set<string>();
+  for (const d of dishRows) {
+    if (!openRestIds.has(d.restaurantId) || !d.isAvailable) continue;
+    const check = evaluateDishSafety(
+      { diet: userDiet, allergens: excludedAllergens },
+      {
+        id: d.id,
+        name: d.name,
+        description: d.descriptionSanitized,
+        diet: d.diet,
+        jainFriendly: d.jainFriendly,
+        allergens: d.allergens,
+      }
+    );
+    if (!check.safe) continue;
+    baseDishSet.add(stripDishVariant(d.name));
+  }
+
+  return {
+    city: user.city,
+    openRestaurantCount: openRests.length,
+    availableCuisines,
+    unavailableCuisines,
+    safeBaseDishes: [...baseDishSet].sort(),
+  };
+}
+
 function normalizeFoodQuery(raw: string): string {
   return raw
     .trim()
@@ -142,10 +205,29 @@ export async function searchRestaurants(
     return {
       city: targetCity,
       totalMatches: 0,
+      exactMatchCount: 0,
+      noExactDishMatch: Boolean(queryLower),
+      note: queryLower
+        ? `No open restaurants matched "${params.query}" in ${targetCity}.`
+        : undefined,
       userProfileApplied: { diet: userDiet, excludedAllergens },
       restaurants: [],
     };
   }
+
+  const fillerWords = new Set([
+    "the", "and", "for", "with", "under", "from", "near", "without", "free",
+    "no", "allergic", "allergy", "spicy", "mild", "hot", "veg", "vegetarian",
+    "nonveg", "jain", "eggless", "gluten", "dairy", "peanut", "peanuts",
+    "nut", "nuts", "tree", "soy", "egg", "eggs", "shellfish", "fish", "sesame",
+    "good", "best", "cheap", "budget", "quick", "fast", "order", "light",
+    "healthy", "tasty", "nice", "food", "meal", "lunch", "dinner",
+    "breakfast", "something", "dish", "dishes", "item", "items", "please", "want",
+  ]);
+  const queryCoreTokens = queryLower
+    .split(/\s+/)
+    .filter((t) => t.length >= 2 && !fillerWords.has(t));
+  let exactMatchCount = 0;
 
   const openRestIds = new Set(filteredRests.map((r) => r.id));
   const dishRows = allCityDishes.filter((d) => openRestIds.has(d.restaurantId));
@@ -197,12 +279,12 @@ export async function searchRestaurants(
       return true;
     });
 
-    const queryTokens = queryLower
-      .split(/\s+/)
-      .filter((t) => t.length >= 2 && !["the", "and", "for", "with", "under", "from", "near"].includes(t));
+    const hasCoreTerms = queryCoreTokens.length > 0;
+    const queryTokens = hasCoreTerms ? queryCoreTokens : [];
 
     const restMatchesQuery =
       !queryLower ||
+      !hasCoreTerms ||
       r.name.toLowerCase().includes(queryLower) ||
       r.area.toLowerCase().includes(queryLower) ||
       r.cuisineTags.some((c) => c.toLowerCase().includes(queryLower)) ||
@@ -213,14 +295,29 @@ export async function searchRestaurants(
       );
 
     const dishMatchesQuery = safeMatchingDishes.filter((d) => {
-      if (!queryLower) return true;
+      if (!queryLower || !hasCoreTerms) return true;
       const hay = `${d.name} ${d.descriptionSanitized} ${d.cuisine} ${d.category}`.toLowerCase();
       return hay.includes(queryLower) || queryTokens.some((t) => hay.includes(t));
     });
 
+    const dishExactMatches = !queryLower
+      ? dishMatchesQuery
+      : dishMatchesQuery.filter((d) => {
+          const hay = `${d.name} ${d.descriptionSanitized} ${d.cuisine} ${d.category}`.toLowerCase();
+          if (hay.includes(queryLower)) return true;
+          if (queryCoreTokens.length === 0) return true;
+          return queryCoreTokens.every((t) => hay.includes(t));
+        });
+    if (dishExactMatches.length > 0) exactMatchCount += dishExactMatches.length;
+
     if (queryLower && !restMatchesQuery && dishMatchesQuery.length === 0) continue;
 
-    const candidateDishes = dishMatchesQuery.length > 0 ? dishMatchesQuery : safeMatchingDishes;
+    const candidateDishes =
+      dishExactMatches.length > 0
+        ? dishExactMatches
+        : dishMatchesQuery.length > 0
+          ? dishMatchesQuery
+          : safeMatchingDishes;
     if (candidateDishes.length === 0) continue;
 
     const minPrep = Math.min(...candidateDishes.map((d) => d.prepTimeMin));
@@ -270,7 +367,8 @@ export async function searchRestaurants(
     // Relevance scoring
     let relevance = r.rating * 2 + (r.isOpen ? 2 : -10) - eta.etaMin * 0.05;
     if (queryLower && r.name.toLowerCase().includes(queryLower)) relevance += 10;
-    if (dishMatchesQuery.length > 0) relevance += Math.min(5, dishMatchesQuery.length);
+    if (dishExactMatches.length > 0) relevance += 8 + Math.min(5, dishExactMatches.length);
+    else if (dishMatchesQuery.length > 0) relevance += Math.min(5, dishMatchesQuery.length);
 
     results.push({
       id: r.id,
@@ -304,9 +402,75 @@ export async function searchRestaurants(
     return b._score - a._score;
   });
 
+  const noExactDishMatch = Boolean(queryLower && queryCoreTokens.length > 0 && exactMatchCount === 0);
+  let availableCuisinesInCity: string[] | undefined;
+  let sampleSafeDishesInCity:
+    | Array<{ name: string; restaurantName: string; cuisine: string; priceInr: number; spiceLevel: number }>
+    | undefined;
+
+  if (results.length === 0 || noExactDishMatch) {
+    const restMap = new Map(filteredRests.map((r) => [r.id, r]));
+    const cSet = new Set<string>();
+    for (const r of filteredRests) {
+      for (const c of r.cuisineTags ?? []) if (c?.trim()) cSet.add(c.trim());
+    }
+    availableCuisinesInCity = [...cSet].sort();
+
+    const seenBase = new Set<string>();
+    const samples: Array<{
+      name: string;
+      restaurantName: string;
+      cuisine: string;
+      priceInr: number;
+      spiceLevel: number;
+    }> = [];
+    const sortedSafe = dishRows
+      .filter(
+        (d) =>
+          d.isAvailable &&
+          evaluateDishSafety(
+            { diet: userDiet, allergens: excludedAllergens },
+            {
+              id: d.id,
+              name: d.name,
+              description: d.descriptionSanitized,
+              diet: d.diet,
+              jainFriendly: d.jainFriendly,
+              allergens: d.allergens,
+            }
+          ).safe
+      )
+      .sort((a, b) => a.priceInr - b.priceInr);
+    for (const d of sortedSafe) {
+      const base = stripDishVariant(d.name);
+      if (seenBase.has(base.toLowerCase())) continue;
+      const r = restMap.get(d.restaurantId);
+      if (!r) continue;
+      seenBase.add(base.toLowerCase());
+      samples.push({
+        name: d.name,
+        restaurantName: r.name,
+        cuisine: d.cuisine,
+        priceInr: d.priceInr,
+        spiceLevel: d.spiceLevel,
+      });
+      if (samples.length >= 8) break;
+    }
+    sampleSafeDishesInCity = samples;
+  }
+
   return {
     city: targetCity,
     totalMatches: results.length,
+    exactMatchCount,
+    noExactDishMatch,
+    note: noExactDishMatch
+      ? `No dishes in ${targetCity} matched "${params.query}". Tell the user honestly it is unavailable in ${targetCity} and ONLY suggest dishes/cuisines from restaurants, sampleSafeDishesInCity, or availableCuisinesInCity — NEVER invent items not listed here.`
+      : results.length === 0 && queryLower
+        ? `No open matches for "${params.query}" in ${targetCity}. Tell the user honestly and ONLY suggest alternatives from sampleSafeDishesInCity or availableCuisinesInCity — NEVER invent items not listed here.`
+        : undefined,
+    availableCuisinesInCity,
+    sampleSafeDishesInCity,
     userProfileApplied: { diet: userDiet, excludedAllergens },
     restaurants: results.slice(0, limit).map(({ _score, ...rest }) => rest),
   };
@@ -1149,16 +1313,24 @@ export async function trackOrder(user: UserProfile, orderId: string) {
   if (rows.length === 0) {
     throw new TwiggyError(ErrorCodes.NOT_FOUND, `Order "${orderId}" not found.`, 404);
   }
-  const order = rows[0];
-  const items = await db
-    .select()
-    .from(schema.orderItems)
-    .where(eq(schema.orderItems.orderId, order.id));
-  const events = await db
-    .select()
-    .from(schema.orderEvents)
-    .where(eq(schema.orderEvents.orderId, order.id))
-    .orderBy(asc(schema.orderEvents.createdAt));
+  let order = rows[0];
+  const syncedStatus = await syncOrderLifecycle(order);
+  const [refreshedRows, items, events] = await Promise.all([
+    syncedStatus !== order.status
+      ? db
+          .select()
+          .from(schema.orders)
+          .where(and(eq(schema.orders.id, order.id), eq(schema.orders.userId, user.id)))
+          .limit(1)
+      : Promise.resolve([order]),
+    db.select().from(schema.orderItems).where(eq(schema.orderItems.orderId, order.id)),
+    db
+      .select()
+      .from(schema.orderEvents)
+      .where(eq(schema.orderEvents.orderId, order.id))
+      .orderBy(asc(schema.orderEvents.createdAt)),
+  ]);
+  if (refreshedRows.length > 0) order = refreshedRows[0];
 
   const status = order.status as OrderStatus;
   const etaRemaining =
@@ -1225,7 +1397,7 @@ export async function cancelOrder(user: UserProfile, orderId: string, reason = "
     throw new TwiggyError(ErrorCodes.NOT_FOUND, `Order "${orderId}" not found.`, 404);
   }
   const order = rows[0];
-  const current = order.status as OrderStatus;
+  const current = await syncOrderLifecycle(order);
 
   if (!CANCELLABLE_STATUSES.has(current)) {
     throw new TwiggyError(
@@ -1237,10 +1409,31 @@ export async function cancelOrder(user: UserProfile, orderId: string, reason = "
   }
 
   const now = new Date();
-  await db
+  const cancelledRows = await db
     .update(schema.orders)
     .set({ status: "CANCELLED", cancelReason: reason, updatedAt: now })
-    .where(eq(schema.orders.id, orderId));
+    .where(
+      and(
+        eq(schema.orders.id, orderId),
+        inArray(schema.orders.status, [...CANCELLABLE_STATUSES])
+      )
+    )
+    .returning();
+
+  if (cancelledRows.length === 0) {
+    const latest = await db
+      .select({ status: schema.orders.status })
+      .from(schema.orders)
+      .where(eq(schema.orders.id, orderId))
+      .limit(1);
+    const latestStatus = (latest[0]?.status ?? current) as OrderStatus;
+    throw new TwiggyError(
+      ErrorCodes.ORDER_NOT_CANCELLABLE,
+      `Order cannot be cancelled while in "${latestStatus}" status. Orders can only be cancelled in PLACED or ACCEPTED states.`,
+      400,
+      { orderId, status: latestStatus }
+    );
+  }
 
   await db.insert(schema.orderEvents).values({
     id: `oe_${crypto.randomBytes(6).toString("hex")}`,
@@ -1282,6 +1475,16 @@ export async function getOrderHistory(user: UserProfile, limit = 15) {
     .limit(Math.max(1, Math.min(50, limit)));
 
   if (rows.length === 0) return [];
+  const activeRows = rows.filter(
+    (o) => o.status !== "DELIVERED" && o.status !== "CANCELLED"
+  );
+  const syncedStatuses = new Map<string, OrderStatus>();
+  if (activeRows.length > 0) {
+    const results = await Promise.all(
+      activeRows.map(async (o) => [o.id, await syncOrderLifecycle(o)] as const)
+    );
+    for (const [id, st] of results) syncedStatuses.set(id, st);
+  }
   // Batch-load all order items in ONE query instead of N+1 round-trips!
   const orderIds = rows.map((o) => o.id);
   const allItems = await db
@@ -1301,7 +1504,7 @@ export async function getOrderHistory(user: UserProfile, limit = 15) {
       orderId: order.id,
       restaurantId: order.restaurantId,
       restaurantName: order.restaurantName,
-      status: order.status as OrderStatus,
+      status: (syncedStatuses.get(order.id) ?? order.status) as OrderStatus,
       totalInr: order.totalInr,
       etaMin: order.etaMin,
       placedAt: order.placedAt.toISOString(),

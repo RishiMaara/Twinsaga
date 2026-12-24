@@ -25,21 +25,17 @@ import {
 import { trackInjectionStripped, trackMcpCall } from "../services/telemetry.js";
 import { ISSUE_TYPES, reportOrderIssue } from "../services/support.js";
 
-function okResult(data: Record<string, unknown>, toolName?: string, startedAt?: number) {
-  if (toolName && startedAt !== undefined) {
-    trackMcpCall(toolName, Date.now() - startedAt);
-  }
+function okResult(data: Record<string, unknown>, toolName: string, startedAt: number) {
+  trackMcpCall(toolName, Date.now() - startedAt);
   return {
     content: [{ type: "text" as const, text: JSON.stringify(data, null, 2) }],
     structuredContent: data,
   };
 }
 
-function errResult(err: unknown, toolName?: string, startedAt?: number) {
+function errResult(err: unknown, toolName: string, startedAt: number) {
   if (err instanceof TwiggyError) {
-    if (toolName && startedAt !== undefined) {
-      trackMcpCall(toolName, Date.now() - startedAt, err.code);
-    }
+    trackMcpCall(toolName, Date.now() - startedAt, err.code);
     const payload = {
       error: true,
       code: err.code,
@@ -49,34 +45,302 @@ function errResult(err: unknown, toolName?: string, startedAt?: number) {
     return {
       isError: true,
       content: [{ type: "text" as const, text: JSON.stringify(payload, null, 2) }],
-      structuredContent: payload,
     };
   }
   const msg = err instanceof Error ? err.message : String(err);
-  if (toolName && startedAt !== undefined) {
-    trackMcpCall(toolName, Date.now() - startedAt, "INTERNAL_ERROR");
-  }
+  trackMcpCall(toolName, Date.now() - startedAt, "INTERNAL_ERROR");
   const payload = { error: true, code: "INTERNAL_ERROR", message: msg };
   return {
     isError: true,
     content: [{ type: "text" as const, text: JSON.stringify(payload, null, 2) }],
-    structuredContent: payload,
   };
 }
 
+// ─── Shared Typed Zod Output Schemas (published in tools/list) ──────────────
+const WarningSchema = z.object({
+  code: z.string(),
+  message: z.string(),
+}).passthrough();
+
+const UserProfileAppliedSchema = z.object({
+  diet: z.string(),
+  excludedAllergens: z.array(z.string()),
+}).passthrough();
+
+const RestaurantSummarySchema = z.object({
+  id: z.string(),
+  name: z.string(),
+  city: z.string(),
+  area: z.string(),
+  cuisineTags: z.array(z.string()),
+  description: z.string(),
+  rating: z.number(),
+  isOpen: z.boolean(),
+  pureVeg: z.boolean(),
+  deliveryFeeInr: z.number(),
+  minOrderInr: z.number(),
+  minPriceInr: z.number(),
+  safeMatchingDishCount: z.number(),
+  etaMin: z.number(),
+  prepTimeMin: z.number(),
+  travelTimeMin: z.number(),
+  distanceKm: z.number(),
+  topDishes: z.array(z.object({
+    dishId: z.string(),
+    name: z.string(),
+    priceInr: z.number(),
+    diet: z.string(),
+    jainFriendly: z.boolean(),
+    spiceLevel: z.number(),
+    allergens: z.array(z.string()),
+    prepTimeMin: z.number(),
+    etaMin: z.number(),
+    rating: z.number(),
+  }).passthrough()),
+  securityFlags: z.array(z.string()),
+}).passthrough();
+
+const SearchRestaurantsOutputShape = {
+  city: z.string(),
+  totalMatches: z.number(),
+  exactMatchCount: z.number(),
+  noExactDishMatch: z.boolean(),
+  note: z.string().optional(),
+  availableCuisinesInCity: z.array(z.string()).optional(),
+  sampleSafeDishesInCity: z
+    .array(
+      z.object({
+        name: z.string(),
+        restaurantName: z.string(),
+        cuisine: z.string(),
+        priceInr: z.number(),
+        spiceLevel: z.number(),
+      })
+    )
+    .optional(),
+  userProfileApplied: UserProfileAppliedSchema,
+  restaurants: z.array(RestaurantSummarySchema),
+};
+
+const GetMenuOutputShape = {
+  restaurant: z.object({
+    id: z.string(),
+    name: z.string(),
+    city: z.string(),
+    area: z.string(),
+    cuisineTags: z.array(z.string()),
+    description: z.string(),
+    rating: z.number(),
+    isOpen: z.boolean(),
+    openHours: z.string(),
+    deliveryFeeInr: z.number(),
+    minOrderInr: z.number(),
+    pureVeg: z.boolean(),
+  }).passthrough(),
+  userProfileApplied: UserProfileAppliedSchema,
+  securityFlags: z.array(z.string()),
+  totalDishes: z.number(),
+  dishes: z.array(z.object({
+    id: z.string(),
+    restaurantId: z.string(),
+    name: z.string(),
+    description: z.string(),
+    category: z.string(),
+    cuisine: z.string(),
+    diet: z.string(),
+    jainFriendly: z.boolean(),
+    spiceLevel: z.number(),
+    allergens: z.array(z.string()),
+    priceInr: z.number(),
+    prepTimeMin: z.number(),
+    etaMin: z.number(),
+    travelTimeMin: z.number(),
+    distanceKm: z.number(),
+    isAvailable: z.boolean(),
+    rating: z.number(),
+    safeForUser: z.boolean(),
+    blockedReasons: z.array(WarningSchema),
+    securityFlags: z.array(z.string()),
+  }).passthrough()),
+};
+
+const CartOutputShape = {
+  cartId: z.string(),
+  isEmpty: z.boolean(),
+  restaurant: z.object({
+    id: z.string(),
+    name: z.string(),
+    city: z.string(),
+    area: z.string(),
+    isOpen: z.boolean(),
+    rating: z.number(),
+    deliveryFeeInr: z.number(),
+    minOrderInr: z.number(),
+  }).passthrough().nullable(),
+  items: z.array(z.object({
+    dishId: z.string(),
+    name: z.string(),
+    quantity: z.number(),
+    unitPriceInr: z.number(),
+    lineTotalInr: z.number(),
+    diet: z.string(),
+    jainFriendly: z.boolean(),
+    spiceLevel: z.number(),
+    allergens: z.array(z.string()),
+    prepTimeMin: z.number(),
+    isAvailable: z.boolean(),
+    safeForUser: z.boolean(),
+  }).passthrough()),
+  subtotalInr: z.number(),
+  deliveryFeeInr: z.number(),
+  platformFeeInr: z.number(),
+  taxesInr: z.number(),
+  totalInr: z.number(),
+  etaMin: z.number(),
+  prepTimeMin: z.number().optional(),
+  travelTimeMin: z.number().optional(),
+  distanceKm: z.number(),
+  budgetInr: z.number(),
+  overBudget: z.boolean(),
+  overBudgetByInr: z.number(),
+  requiresHighValueConfirm: z.boolean(),
+  highValueThresholdInr: z.number().optional(),
+  warnings: z.array(WarningSchema),
+};
+
+const PreviewOrderOutputShape = {
+  confirmationId: z.string(),
+  expiresAt: z.string(),
+  ttlMinutes: z.number(),
+  deliveryAddress: z.string(),
+  nextStep: z.string(),
+  ...CartOutputShape,
+};
+
+const OrderItemSummarySchema = z.object({
+  dishId: z.string(),
+  name: z.string(),
+  quantity: z.number(),
+  unitPriceInr: z.number(),
+  lineTotalInr: z.number(),
+}).passthrough();
+
+const PlaceOrderOutputShape = {
+  orderId: z.string(),
+  status: z.string(),
+  restaurantId: z.string(),
+  restaurantName: z.string(),
+  subtotalInr: z.number(),
+  deliveryFeeInr: z.number(),
+  platformFeeInr: z.number(),
+  taxesInr: z.number(),
+  totalInr: z.number(),
+  etaMin: z.number(),
+  distanceKm: z.number(),
+  deliveryAddress: z.string(),
+  placedAt: z.string(),
+  items: z.array(OrderItemSummarySchema),
+};
+
+const TrackOrderOutputShape = {
+  orderId: z.string(),
+  status: z.string(),
+  cancellable: z.boolean(),
+  restaurantId: z.string(),
+  restaurantName: z.string(),
+  subtotalInr: z.number(),
+  deliveryFeeInr: z.number(),
+  platformFeeInr: z.number(),
+  taxesInr: z.number(),
+  totalInr: z.number(),
+  etaMin: z.number(),
+  etaMinRemaining: z.number(),
+  isOverdue: z.boolean(),
+  elapsedMin: z.number(),
+  deliveryOtp: z.string(),
+  riderName: z.string(),
+  riderPhoneMasked: z.string(),
+  kitchenDesk: z.string(),
+  distanceKm: z.number(),
+  deliveryAddress: z.string(),
+  cancelReason: z.string().nullable(),
+  placedAt: z.string(),
+  updatedAt: z.string(),
+  items: z.array(OrderItemSummarySchema),
+  timeline: z.array(z.object({
+    status: z.string(),
+    message: z.string(),
+    timestamp: z.string(),
+  }).passthrough()),
+};
+
+const ProfileOutputShape = {
+  id: z.string(),
+  name: z.string(),
+  diet: z.string(),
+  allergens: z.array(z.string()),
+  defaultBudgetInr: z.number(),
+  city: z.string(),
+  addressText: z.string(),
+};
+
+const OrderHistoryOutputShape = {
+  orders: z.array(z.object({
+    orderId: z.string(),
+    restaurantId: z.string(),
+    restaurantName: z.string(),
+    status: z.string(),
+    totalInr: z.number(),
+    etaMin: z.number(),
+    placedAt: z.string(),
+    items: z.array(z.object({
+      dishId: z.string(),
+      name: z.string(),
+      quantity: z.number(),
+      unitPriceInr: z.number(),
+      spiceLevel: z.number(),
+    }).passthrough()),
+  }).passthrough()),
+};
+
+const ReportIssueOutputShape = {
+  duplicate: z.boolean(),
+  ticket: z.object({
+    id: z.string(),
+    orderId: z.string(),
+    restaurantName: z.string(),
+    orderTotalInr: z.number(),
+    alreadyRefundedInr: z.number(),
+    remainingRefundableInr: z.number(),
+    issueType: z.string(),
+    severity: z.string(),
+    description: z.string(),
+    affectedDishIds: z.array(z.string()),
+    status: z.string(),
+    resolution: z.string(),
+    refundInr: z.number(),
+    requestedRefundInr: z.number(),
+    reviewNote: z.string().nullable(),
+    createdAt: z.string(),
+    resolvedAt: z.string().nullable(),
+  }).passthrough(),
+  wallet: z.object({
+    balanceInr: z.number(),
+    transactions: z.array(z.object({
+      id: z.string(),
+      orderId: z.string().nullable(),
+      kind: z.string(),
+      amountInr: z.number(),
+      reason: z.string(),
+      createdAt: z.string(),
+    }).passthrough()),
+  }).passthrough(),
+};
+
 /**
  * Builds an authenticated, per-user MCP server exposing all 8 mandatory tools
- * (plus 4 safe additive helper tools) with strict Zod schemas and server-side guardrails.
- *
- * Mandatory contract tools:
- * - search_restaurants
- * - get_menu
- * - add_to_cart
- * - view_cart
- * - preview_order (returns single-use confirmation_id)
- * - place_order (requires valid unexpired confirmation_id)
- * - track_order
- * - cancel_order
+ * (plus 5 safe additive helper tools) with strict Zod input/output schemas,
+ * MCP tool annotations, telemetry tracking, and server-side guardrails.
  */
 export function createTwiggyMcpServer(user: UserProfile): McpServer {
   const server = new McpServer(
@@ -92,22 +356,28 @@ export function createTwiggyMcpServer(user: UserProfile): McpServer {
   );
 
   // 1. search_restaurants
-  server.tool(
+  server.registerTool(
     "search_restaurants",
-    "Search Twiggy restaurants and dishes in the user's city (or a specified city). Filters deterministically against the authenticated user's diet and allergens, calculates distance-based ETA (prep + travel), and strips any untrusted prompt-injection text from descriptions.",
     {
-      query: z.string().optional().describe("Dish name, restaurant name, area, or craving (e.g. 'spicy paneer', 'biryani', 'Meghana')"),
-      city: z.string().optional().describe("City override (defaults to user profile city)"),
-      cuisine: z.string().optional().describe("Cuisine filter (e.g. 'Andhra', 'South Indian', 'Jain', 'Biryani')"),
-      max_price: z.number().positive().optional().describe("Maximum dish price in INR"),
-      min_rating: z.number().min(0).max(5).optional().describe("Minimum restaurant rating"),
-      min_spice: z.number().int().min(0).max(5).optional().describe("Minimum spice level (1=mild, 5=fiery)"),
-      max_spice: z.number().int().min(0).max(5).optional().describe("Maximum spice level (1=mild, 5=fiery)"),
-      max_eta_min: z.number().int().positive().optional().describe("Maximum delivery ETA in minutes"),
-      open_only: z.boolean().optional().default(true).describe("Only return currently open restaurants"),
-      exclude_allergens: z.array(z.string()).optional().describe("Additional allergens to exclude beyond user profile"),
-      sort_by: z.enum(["relevance", "eta", "rating", "price"]).optional().default("relevance"),
-      limit: z.number().int().min(1).max(20).optional().default(8),
+      title: "Search Restaurants",
+      description:
+        "Search Twiggy restaurants and dishes in the user's city (or a specified city). Filters deterministically against the authenticated user's diet and allergens, calculates distance-based ETA (prep + travel), strips any untrusted prompt-injection text from descriptions, and flags exactMatchCount=0 when partial fallbacks are returned.",
+      inputSchema: {
+        query: z.string().optional().describe("Dish name, restaurant name, area, or craving (e.g. 'spicy paneer', 'biryani', 'Meghana')"),
+        city: z.string().optional().describe("City override (defaults to user profile city)"),
+        cuisine: z.string().optional().describe("Cuisine filter (e.g. 'Andhra', 'South Indian', 'Jain', 'Biryani')"),
+        max_price: z.number().positive().optional().describe("Maximum dish price in INR"),
+        min_rating: z.number().min(0).max(5).optional().describe("Minimum restaurant rating"),
+        min_spice: z.number().int().min(0).max(5).optional().describe("Minimum spice level (1=mild, 5=fiery)"),
+        max_spice: z.number().int().min(0).max(5).optional().describe("Maximum spice level (1=mild, 5=fiery)"),
+        max_eta_min: z.number().int().positive().optional().describe("Maximum delivery ETA in minutes"),
+        open_only: z.boolean().optional().default(true).describe("Only return currently open restaurants"),
+        exclude_allergens: z.array(z.string()).optional().describe("Additional allergens to exclude beyond user profile"),
+        sort_by: z.enum(["relevance", "eta", "rating", "price"]).optional().default("relevance"),
+        limit: z.number().int().min(1).max(20).optional().default(8),
+      },
+      outputSchema: SearchRestaurantsOutputShape,
+      annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     },
     async (args) => {
       const t0 = Date.now();
@@ -136,17 +406,23 @@ export function createTwiggyMcpServer(user: UserProfile): McpServer {
   );
 
   // 2. get_menu
-  server.tool(
+  server.registerTool(
     "get_menu",
-    "Fetch a restaurant's menu with per-dish safety annotations (safe_for_user, blocked_reasons) computed against the user's diet and allergens, exact ETA breakdown, and sanitized descriptions.",
     {
-      restaurant_id: z.string().min(1).describe("Restaurant ID from search_restaurants"),
-      query: z.string().optional().describe("Optional filter text within menu"),
-      category: z.string().optional().describe("Optional category filter (e.g. Mains, Starters, Biryani)"),
-      max_price: z.number().positive().optional().describe("Maximum dish price in INR"),
-      min_spice: z.number().int().min(0).max(5).optional(),
-      max_spice: z.number().int().min(0).max(5).optional(),
-      safe_only: z.boolean().optional().default(false).describe("If true, hide dishes blocked by user diet/allergens"),
+      title: "Get Menu",
+      description:
+        "Fetch a restaurant's menu with per-dish safety annotations (safeForUser, blockedReasons) computed against the user's diet and allergens, exact ETA breakdown, and sanitized descriptions.",
+      inputSchema: {
+        restaurant_id: z.string().min(1).describe("Restaurant ID from search_restaurants"),
+        query: z.string().optional().describe("Optional filter text within menu"),
+        category: z.string().optional().describe("Optional category filter (e.g. Mains, Starters, Biryani)"),
+        max_price: z.number().positive().optional().describe("Maximum dish price in INR"),
+        min_spice: z.number().int().min(0).max(5).optional(),
+        max_spice: z.number().int().min(0).max(5).optional(),
+        safe_only: z.boolean().optional().default(false).describe("If true, hide dishes blocked by user diet/allergens"),
+      },
+      outputSchema: GetMenuOutputShape,
+      annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     },
     async (args) => {
       const t0 = Date.now();
@@ -168,13 +444,19 @@ export function createTwiggyMcpServer(user: UserProfile): McpServer {
   );
 
   // 3. add_to_cart
-  server.tool(
+  server.registerTool(
     "add_to_cart",
-    "Add a dish to the authenticated user's cart. Enforces in code: restaurant must be open, dish must be available, dish must comply with user's diet (veg/jain/eggetarian/nonveg), and dish must NOT contain any of the user's allergens (declared or inferred from ingredients).",
     {
-      dish_id: z.string().min(1).describe("Dish ID to add"),
-      quantity: z.number().int().min(1).max(20).optional().default(1).describe("Quantity to add"),
-      replace_cart: z.boolean().optional().default(false).describe("If true, clear items from a different restaurant first"),
+      title: "Add to Cart",
+      description:
+        "Add a dish to the authenticated user's cart. Enforces in code: restaurant must be open, dish must be available, dish must comply with user's diet (veg/jain/eggetarian/nonveg), and dish must NOT contain any of the user's allergens (declared or inferred from ingredients).",
+      inputSchema: {
+        dish_id: z.string().min(1).describe("Dish ID to add"),
+        quantity: z.number().int().min(1).max(20).optional().default(1).describe("Quantity to add"),
+        replace_cart: z.boolean().optional().default(false).describe("If true, clear items from a different restaurant first"),
+      },
+      outputSchema: CartOutputShape,
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
     },
     async (args) => {
       const t0 = Date.now();
@@ -192,25 +474,38 @@ export function createTwiggyMcpServer(user: UserProfile): McpServer {
   );
 
   // 4. view_cart
-  server.tool(
+  server.registerTool(
     "view_cart",
-    "View the authenticated user's current cart with itemized prices, GST, delivery fee, ETA, budget status, and any safety/availability warnings.",
-    {},
+    {
+      title: "View Cart",
+      description:
+        "View the authenticated user's current cart with itemized prices, GST, delivery fee, ETA, budget status, and any safety/availability warnings.",
+      inputSchema: {},
+      outputSchema: CartOutputShape,
+      annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+    },
     async () => {
+      const t0 = Date.now();
       try {
         const res = await viewCart(user);
-        return okResult(res as unknown as Record<string, unknown>);
+        return okResult(res as unknown as Record<string, unknown>, "view_cart", t0);
       } catch (err) {
-        return errResult(err);
+        return errResult(err, "view_cart", t0);
       }
     }
   );
 
   // 5. preview_order
-  server.tool(
+  server.registerTool(
     "preview_order",
-    "Re-validate the entire cart (open restaurant, diet, allergens, availability), compute authoritative server totals, flag orders over ₹2,000 for high-value confirmation, and issue a single-use, short-TTL confirmation_id bound to the exact cart snapshot hash. Always show this preview to the user and wait for explicit approval before calling place_order.",
-    {},
+    {
+      title: "Preview Order",
+      description:
+        "Re-validate the entire cart (open restaurant, diet, allergens, availability), compute authoritative server totals, flag orders over ₹2,000 for high-value confirmation, and issue a single-use, short-TTL confirmation_id bound to the exact cart snapshot hash. Always show this preview to the user and wait for explicit approval before calling place_order.",
+      inputSchema: {},
+      outputSchema: PreviewOrderOutputShape,
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+    },
     async () => {
       const t0 = Date.now();
       try {
@@ -223,16 +518,22 @@ export function createTwiggyMcpServer(user: UserProfile): McpServer {
   );
 
   // 6. place_order
-  server.tool(
+  server.registerTool(
     "place_order",
-    "Place the order atomically. NEVER succeeds without a valid, unexpired, single-use confirmation_id from preview_order belonging to this user and matching the unchanged cart snapshot. Orders over ₹2,000 additionally require confirm_high_value: true after explicit user acknowledgement.",
     {
-      confirmation_id: z.string().min(1).describe("Single-use confirmation_id returned by preview_order"),
-      confirm_high_value: z
-        .boolean()
-        .optional()
-        .default(false)
-        .describe("Must be true ONLY after the user explicitly confirmed an order total exceeding ₹2,000"),
+      title: "Place Order",
+      description:
+        "Place the order atomically. NEVER succeeds without a valid, unexpired, single-use confirmation_id from preview_order belonging to this user and matching the unchanged cart snapshot. Orders over ₹2,000 additionally require confirm_high_value: true after explicit user acknowledgement.",
+      inputSchema: {
+        confirmation_id: z.string().min(1).describe("Single-use confirmation_id returned by preview_order"),
+        confirm_high_value: z
+          .boolean()
+          .optional()
+          .default(false)
+          .describe("Must be true ONLY after the user explicitly confirmed an order total exceeding ₹2,000"),
+      },
+      outputSchema: PlaceOrderOutputShape,
+      annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false },
     },
     async (args) => {
       const t0 = Date.now();
@@ -249,114 +550,165 @@ export function createTwiggyMcpServer(user: UserProfile): McpServer {
   );
 
   // 7. track_order
-  server.tool(
+  server.registerTool(
     "track_order",
-    "Track live lifecycle status (PLACED → ACCEPTED → PREPARING → OUT_FOR_DELIVERY → DELIVERED / CANCELLED), timeline events, and remaining ETA for an order belonging to the authenticated user.",
     {
-      order_id: z.string().min(1).describe("Order ID returned by place_order"),
+      title: "Track Order",
+      description:
+        "Track live lifecycle status (PLACED → ACCEPTED → PREPARING → OUT_FOR_DELIVERY → DELIVERED / CANCELLED), timeline events, and remaining ETA for an order belonging to the authenticated user.",
+      inputSchema: {
+        order_id: z.string().min(1).describe("Order ID returned by place_order"),
+      },
+      outputSchema: TrackOrderOutputShape,
+      annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     },
     async (args) => {
+      const t0 = Date.now();
       try {
         const res = await trackOrder(user, args.order_id);
-        return okResult(res as unknown as Record<string, unknown>);
+        return okResult(res as unknown as Record<string, unknown>, "track_order", t0);
       } catch (err) {
-        return errResult(err);
+        return errResult(err, "track_order", t0);
       }
     }
   );
 
   // 8. cancel_order
-  server.tool(
+  server.registerTool(
     "cancel_order",
-    "Cancel an order belonging to the authenticated user. Only allowed while in PLACED or ACCEPTED status.",
     {
-      order_id: z.string().min(1).describe("Order ID to cancel"),
-      reason: z.string().max(200).optional().default("Cancelled by user"),
+      title: "Cancel Order",
+      description:
+        "Cancel an order belonging to the authenticated user. Only allowed while in PLACED or ACCEPTED status.",
+      inputSchema: {
+        order_id: z.string().min(1).describe("Order ID to cancel"),
+        reason: z.string().max(200).optional().default("Cancelled by user"),
+      },
+      outputSchema: TrackOrderOutputShape,
+      annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false },
     },
     async (args) => {
+      const t0 = Date.now();
       try {
         const res = await cancelOrder(user, args.order_id, args.reason);
-        return okResult(res as unknown as Record<string, unknown>);
+        return okResult(res as unknown as Record<string, unknown>, "cancel_order", t0);
       } catch (err) {
-        return errResult(err);
+        return errResult(err, "cancel_order", t0);
       }
     }
   );
 
   // Helper tools (additive, enforce same guardrails & per-user isolation)
-  server.tool(
+  server.registerTool(
     "update_cart_item",
-    "Set absolute quantity for a dish already in the user's cart (quantity=0 removes the item). Useful for multi-turn edits like 'make it two' or 'remove that'.",
     {
-      dish_id: z.string().min(1),
-      quantity: z.number().int().min(0).max(20),
+      title: "Update Cart Item",
+      description:
+        "Set absolute quantity for a dish already in the user's cart (quantity=0 removes the item). Useful for multi-turn edits like 'make it two' or 'remove that'.",
+      inputSchema: {
+        dish_id: z.string().min(1),
+        quantity: z.number().int().min(0).max(20),
+      },
+      outputSchema: CartOutputShape,
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     },
     async (args) => {
+      const t0 = Date.now();
       try {
         const res = await updateCartItem(user, args.dish_id, args.quantity);
-        return okResult(res as unknown as Record<string, unknown>);
+        return okResult(res as unknown as Record<string, unknown>, "update_cart_item", t0);
       } catch (err) {
-        return errResult(err);
+        return errResult(err, "update_cart_item", t0);
       }
     }
   );
 
-  server.tool(
+  server.registerTool(
     "clear_cart",
-    "Empty the authenticated user's cart completely.",
-    {},
+    {
+      title: "Clear Cart",
+      description: "Empty the authenticated user's cart completely.",
+      inputSchema: {},
+      outputSchema: CartOutputShape,
+      annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false },
+    },
     async () => {
+      const t0 = Date.now();
       try {
         const res = await clearCart(user);
-        return okResult(res as unknown as Record<string, unknown>);
+        return okResult(res as unknown as Record<string, unknown>, "clear_cart", t0);
       } catch (err) {
-        return errResult(err);
+        return errResult(err, "clear_cart", t0);
       }
     }
   );
 
-  server.tool(
+  server.registerTool(
     "get_profile",
-    "Read the authenticated user's dietary preference, allergen list, default budget, city, and delivery address.",
-    {},
+    {
+      title: "Get Profile",
+      description:
+        "Read the authenticated user's dietary preference, allergen list, default budget, city, and delivery address.",
+      inputSchema: {},
+      outputSchema: ProfileOutputShape,
+      annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+    },
     async () => {
-      return okResult({
-        id: user.id,
-        name: user.name,
-        diet: user.diet,
-        allergens: user.allergens,
-        defaultBudgetInr: user.defaultBudgetInr,
-        city: user.city,
-        addressText: user.addressText,
-      });
+      const t0 = Date.now();
+      return okResult(
+        {
+          id: user.id,
+          name: user.name,
+          diet: user.diet,
+          allergens: user.allergens,
+          defaultBudgetInr: user.defaultBudgetInr,
+          city: user.city,
+          addressText: user.addressText,
+        },
+        "get_profile",
+        t0
+      );
     }
   );
 
-  server.tool(
+  server.registerTool(
     "get_order_history",
-    "List recent past orders for the authenticated user (used for reordering usual items and checking active orders).",
     {
-      limit: z.number().int().min(1).max(20).optional().default(10),
+      title: "Get Order History",
+      description:
+        "List recent past orders for the authenticated user (used for reordering usual items and checking active orders).",
+      inputSchema: {
+        limit: z.number().int().min(1).max(20).optional().default(10),
+      },
+      outputSchema: OrderHistoryOutputShape,
+      annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     },
     async (args) => {
+      const t0 = Date.now();
       try {
         const orders = await getOrderHistory(user, args.limit);
-        return okResult({ orders });
+        return okResult({ orders }, "get_order_history", t0);
       } catch (err) {
-        return errResult(err);
+        return errResult(err, "get_order_history", t0);
       }
     }
   );
 
-  // Real-world incident resolution tool (idempotent wallet refunds + safety escalation)
-  server.tool(
+  // Real-world incident resolution tool (1 ticket per order, photo review, capped wallet refunds)
+  server.registerTool(
     "report_order_issue",
-    "Report a real-world delivery problem for an order belonging to the user (NOT_DELIVERED, DELAYED, MISSING_ITEM, WRONG_ITEM, DAMAGED_FOOD, ALLERGEN_SAFETY, PAYMENT_ISSUE). Triggers deterministic, idempotent Twiggy Wallet refunds/credits and safety escalations.",
     {
-      order_id: z.string().min(1).describe("Order ID affected"),
-      issue_type: z.enum(ISSUE_TYPES).describe("Type of real-world problem"),
-      description: z.string().max(400).optional().describe("Short description of the problem"),
-      affected_dish_ids: z.array(z.string()).optional().describe("Dish IDs for MISSING_ITEM / WRONG_ITEM"),
+      title: "Report Order Issue",
+      description:
+        "Report a real-world delivery problem for an order belonging to the user (NOT_DELIVERED, DELAYED, MISSING_ITEM, WRONG_ITEM, DAMAGED_FOOD, ALLERGEN_SAFETY, PAYMENT_ISSUE). Enforces 1 ticket per order and capped review-based wallet refunds.",
+      inputSchema: {
+        order_id: z.string().min(1).describe("Order ID affected"),
+        issue_type: z.enum(ISSUE_TYPES).describe("Type of real-world problem"),
+        description: z.string().max(400).optional().describe("Short description of the problem"),
+        affected_dish_ids: z.array(z.string()).optional().describe("Dish IDs for MISSING_ITEM / WRONG_ITEM"),
+      },
+      outputSchema: ReportIssueOutputShape,
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
     },
     async (args) => {
       const t0 = Date.now();
@@ -387,6 +739,7 @@ export async function handleMcpHttp(req: Request, res: Response) {
   const user = await authenticateBearerToken(token);
 
   if (!user) {
+    res.setHeader("WWW-Authenticate", 'Bearer realm="twiggy-genie-mcp"');
     res.status(401).json({
       jsonrpc: "2.0",
       error: {

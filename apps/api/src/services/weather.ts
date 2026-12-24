@@ -39,7 +39,8 @@ function getTimeOfDay(hour: number): ContextSuggestion["timeOfDay"] {
 async function fetchWeather(cityName: string): Promise<{ tempC: number; code: number; source: "open-meteo" | "seasonal-fallback" }> {
   const city = resolveCity(cityName);
   const cached = weatherCache.get(city.name);
-  if (cached && Date.now() - cached.at < 15 * 60 * 1000) {
+  const ttlMs = cached?.data.source === "open-meteo" ? 15 * 60 * 1000 : 60 * 1000;
+  if (cached && Date.now() - cached.at < ttlMs) {
     return cached.data;
   }
 
@@ -47,8 +48,8 @@ async function fetchWeather(cityName: string): Promise<{ tempC: number; code: nu
   if (liveEnabled) {
     try {
       const controller = new AbortController();
-      const timeout = setTimeout(() => controller.abort(), 1200);
-      const url = `https://api.open-meteo.com/v1/forecast?latitude=${city.lat}&longitude=${city.lng}&current=temperature_2m,weather_code`;
+      const timeout = setTimeout(() => controller.abort(), 4500);
+      const url = `https://api.open-meteo.com/v1/forecast?latitude=${city.lat}&longitude=${city.lng}&current=temperature_2m,weather_code&timezone=Asia%2FKolkata`;
       const res = await fetch(url, { signal: controller.signal });
       clearTimeout(timeout);
       if (res.ok) {
@@ -70,14 +71,14 @@ async function fetchWeather(cityName: string): Promise<{ tempC: number; code: nu
     }
   }
 
-  // Deterministic seasonal Indian metro fallback
+  // Honest seasonal fallback (never hardcode fake monsoon rain!)
   const defaults: Record<string, { tempC: number; code: number }> = {
-    Bengaluru: { tempC: 23, code: 61 }, // pleasant drizzle
-    Mumbai: { tempC: 29, code: 80 },
-    Delhi: { tempC: 21, code: 1 },
-    Hyderabad: { tempC: 27, code: 2 },
-    Chennai: { tempC: 30, code: 0 },
-    Pune: { tempC: 24, code: 2 },
+    Bengaluru: { tempC: 21, code: 1 },
+    Mumbai: { tempC: 25, code: 0 },
+    Delhi: { tempC: 15, code: 1 },
+    Hyderabad: { tempC: 22, code: 0 },
+    Chennai: { tempC: 26, code: 1 },
+    Pune: { tempC: 20, code: 0 },
   };
   const fallback = { ...(defaults[city.name] ?? { tempC: 25, code: 1 }), source: "seasonal-fallback" as const };
   weatherCache.set(city.name, { at: Date.now(), data: fallback });

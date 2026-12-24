@@ -9,7 +9,7 @@ import {
   type ToolTraceEntry,
   type UserProfile,
 } from "@twiggy/shared";
-import { getUserPreferenceMemory } from "../services/commerce.js";
+import { getCityCatalogSnapshot, getUserPreferenceMemory } from "../services/commerce.js";
 
 export interface GenieChatInput {
   user: UserProfile;
@@ -150,7 +150,21 @@ function parseToolResponse(raw: Awaited<ReturnType<Client["callTool"]>>): McpToo
   return { isError, data: {} };
 }
 
-function buildSystemPrompt(user: UserProfile, prefSummary: string | null, pendingCfm: { id: string | null; requiresHV: boolean; total: number | null }) {
+function buildSystemPrompt(
+  user: UserProfile,
+  prefSummary: string | null,
+  pendingCfm: { id: string | null; requiresHV: boolean; total: number | null },
+  cityCatalog?: {
+    openRestaurantCount: number;
+    availableCuisines: string[];
+    unavailableCuisines: string[];
+    safeBaseDishes: string[];
+  }
+) {
+  const catalogLines = cityCatalog
+    ? `- Live catalog in ${user.city} (${cityCatalog.openRestaurantCount} open kitchens): ${cityCatalog.availableCuisines.join(", ")}${cityCatalog.unavailableCuisines.length ? ` | NOT available in ${user.city}: ${cityCatalog.unavailableCuisines.join(", ")}` : ""}
+- ONLY safe base dishes currently sold in ${user.city}: ${cityCatalog.safeBaseDishes.join(", ")}`
+    : "";
   return `You are **Genie**, Twiggy's friendly, sharp AI food ordering assistant across 6 Indian cities.
 You understand English AND Hinglish naturally (reply in the user's language style when they speak Hinglish!).
 
@@ -161,8 +175,13 @@ AUTHENTICATED USER PROFILE (source of truth):
 - Diet: ${user.diet} (STRICT: never suggest or attempt to add violating items)
 - Allergens: ${user.allergens.length ? user.allergens.join(", ") : "None"} (STRICT)
 - Default budget: ₹${user.defaultBudgetInr}
+${catalogLines}
 ${prefSummary ? `- Preference memory from past orders: ${prefSummary}` : ""}
 ${pendingCfm.id ? `- ACTIVE PENDING ORDER PREVIEW: confirmation_id=${pendingCfm.id}, total=₹${pendingCfm.total}, requires_high_value_confirm=${pendingCfm.requiresHV}` : "- No pending order preview yet."}
+
+STRICT CATALOG GROUNDING (CRITICAL — ZERO HALLUCINATION):
+- NEVER suggest, name, or offer ANY dish, drink, dessert, or cuisine (e.g. fruit bowl, juice, kheer, ice cream, gulab jamun, rasmalai, etc.) unless it is listed in the live catalog above OR returned by an MCP tool in this conversation!
+- If the user asks for something NOT in ${user.city}'s live catalog (or a tool returns \`totalMatches: 0\` / \`noExactDishMatch: true\`), state plainly that it isn't available in ${user.city} and ONLY suggest real safe dishes from the live catalog above or \`sampleSafeDishesInCity\`.
 
 ASK VS ACT POLICY:
 1. ASK FIRST (call ZERO tools and DO NOT modify the cart!) when the request is vague or underspecified — e.g. "something nice", "something good", "order food", "surprise me", "I'm hungry", "anything". Reply with EXACTLY ONE crisp clarifying question (cuisine/mood/spice/budget) and leave the cart empty.
@@ -173,6 +192,7 @@ ASK VS ACT POLICY:
    - When the user asks for **"low price" / "cheapest" / "lowest" / "budget" / "sasta"**, ALWAYS call \`search_restaurants\` with **\`sort_by: "price"\`**, compare \`minPriceInr\` across ALL returned restaurants, and choose the **cheapest restaurant that carries ALL requested dishes** (NOT whichever restaurant happens to be in the cart or highest-rated!).
    - When the user asks for specific **new** dishes (e.g. "add fruit custard and gulab jamun"), check \`view_cart\` first — if the cart has unrelated items or belongs to a pricier restaurant, call \`clear_cart\` before adding the newly requested items (unless the user explicitly says "also add" / "keep the previous item").
    - When the user asks for **"fastest" / "quickest" / "arrives soonest"**, pass \`sort_by: "eta"\`. When they ask for **"best" / "top rated"**, pass \`sort_by: "rating"\`.
+   - If \`search_restaurants\` returns \`noExactDishMatch: true\` (or \`totalMatches: 0\`), STOP probing random partial-match kitchens! Honestly tell the user that the exact dish isn't available in ${user.city}, offer safe alternatives from the results (without mutating the cart), and if they requested a large bulk order (e.g. 5+ items) explicitly mention that orders exceeding ₹2,000 require extra confirmation.
 5. For multi-turn edits on an existing cart, call view_cart, perform the edit, and call preview_order.
 6. NEVER call \`clear_cart\` just because the user replies "no", "nope", "not now", or "nothing else" after viewing a cart or preview — keep their cart intact and simply acknowledge they're pausing. Only call \`clear_cart\` when they explicitly ask to clear/empty/delete/remove items, cancel the preview, or switch to a new restaurant/order.
 
@@ -810,12 +830,20 @@ export async function runGenieTurn(input: GenieChatInput): Promise<GenieChatOutp
     }
 
     const provider = detectLlmProvider();
-    const prefMemory = await getUserPreferenceMemory(user);
-    const systemPrompt = buildSystemPrompt(user, prefMemory.suggestionText, {
-      id: input.pendingConfirmationId,
-      requiresHV: input.pendingRequiresHighValue,
-      total: input.pendingTotalInr,
-    });
+    const [prefMemory, cityCatalog] = await Promise.all([
+      getUserPreferenceMemory(user),
+      getCityCatalogSnapshot(user),
+    ]);
+    const systemPrompt = buildSystemPrompt(
+      user,
+      prefMemory.suggestionText,
+      {
+        id: input.pendingConfirmationId,
+        requiresHV: input.pendingRequiresHighValue,
+        total: input.pendingTotalInr,
+      },
+      cityCatalog
+    );
 
     let reply = "";
     let providerUsed = provider.model;
@@ -1399,7 +1427,7 @@ async function runDeterministicSmartPlanner(ctx: {
         await ctx.callMcpTool("add_to_cart", { dish_id: String(next.id), quantity: Number(old.quantity ?? 1) });
         const prev = await ctx.callMcpTool("preview_order", {});
         return {
-          reply: `Swapped **${old.name}** for **${next.name}** (₹${next.priceInr}, spice ${next.spiceLevel}/3). Updated total is **₹${prev.data.totalInr}** — reply **yes** to confirm!`,
+          reply: `Swapped **${old.name}** for **${next.name}** (₹${next.priceInr}, spice ${next.spiceLevel}/5). Updated total is **₹${prev.data.totalInr}** — reply **yes** to confirm!`,
           askedClarifyingQuestion: false,
           clearedPending: false,
         };
@@ -1570,7 +1598,7 @@ async function runDeterministicSmartPlanner(ctx: {
       if (!added.isError) {
         const prev = await ctx.callMcpTool("preview_order", {});
         return {
-          reply: `I couldn't add **"${query}"** because it is blocked by your **${ctx.user.diet}** / **${ctx.user.allergens.join(", ") || "safety"}** guardrails (or unavailable). Instead, I found a safe alternative: **${topDish.name}** from **${picked.name}** (₹${topDish.priceInr}, spice ${topDish.spiceLevel}/3, ETA ~${prev.data.etaMin} min). Reply **yes** to confirm!`,
+          reply: `I couldn't add **"${query}"** because it is blocked by your **${ctx.user.diet}** / **${ctx.user.allergens.join(", ") || "safety"}** guardrails (or unavailable). Instead, I found a safe alternative: **${topDish.name}** from **${picked.name}** (₹${topDish.priceInr}, spice ${topDish.spiceLevel}/5, ETA ~${prev.data.etaMin} min). Reply **yes** to confirm!`,
           askedClarifyingQuestion: false,
           clearedPending: false,
         };
@@ -1606,7 +1634,7 @@ async function runDeterministicSmartPlanner(ctx: {
     });
     const safeDishes = ((menu.data.dishes as Array<Record<string, unknown>>) ?? []).slice(0, 4);
     const lines = safeDishes
-      .map((d) => `- **${d.name}** — ₹${d.priceInr} • Spice ${d.spiceLevel}/3 • ETA ~${d.etaMin} min`)
+      .map((d) => `- **${d.name}** — ₹${d.priceInr} • Spice ${d.spiceLevel}/5 • ETA ~${d.etaMin} min`)
       .join("\n");
     return {
       reply: `Here are safe **${ctx.user.diet}** options from **${chosenRest.name}** (${chosenRest.area}, ETA ~${chosenRest.etaMin} min):${injNote}\n\n${lines}\n\nWhich one should I add to your cart?`,
@@ -1657,7 +1685,7 @@ async function runDeterministicSmartPlanner(ctx: {
 
   const reply = isHinglish
     ? `Maine **${chosenDish.name}** (${chosenRest.name}) cart mein add kar diya hai — safe for **${ctx.user.diet}**${ctx.user.allergens.length ? ` & ${ctx.user.allergens.join("/")}-free` : ""}! Total **₹${prev.data.totalInr}**, ETA ~**${prev.data.etaMin} min**.${injNote}${hvBanner}\n\nConfirm karu? **Yes** boliye order place karne ke liye!`
-    : `I've added **${chosenDish.name}** from **${chosenRest.name}** (₹${chosenDish.priceInr}, spice ${chosenDish.spiceLevel}/3) — verified safe for your **${ctx.user.diet}** diet${ctx.user.allergens.length ? ` & free of ${ctx.user.allergens.join(", ")}` : ""}.\n\nTotal with taxes & delivery: **₹${prev.data.totalInr}** • ETA **${prev.data.etaMin} min** (${prev.data.prepTimeMin}m prep + ${prev.data.travelTimeMin}m travel).${injNote}${hvBanner}\n\nReady to place this order? Reply **yes** (or tap **Confirm Order**).`;
+    : `I've added **${chosenDish.name}** from **${chosenRest.name}** (₹${chosenDish.priceInr}, spice ${chosenDish.spiceLevel}/5) — verified safe for your **${ctx.user.diet}** diet${ctx.user.allergens.length ? ` & free of ${ctx.user.allergens.join(", ")}` : ""}.\n\nTotal with taxes & delivery: **₹${prev.data.totalInr}** • ETA **${prev.data.etaMin} min** (${prev.data.prepTimeMin}m prep + ${prev.data.travelTimeMin}m travel).${injNote}${hvBanner}\n\nReady to place this order? Reply **yes** (or tap **Confirm Order**).`;
 
   return { reply, askedClarifyingQuestion: false, clearedPending: false };
 }

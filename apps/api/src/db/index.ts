@@ -241,6 +241,19 @@ CREATE UNIQUE INDEX IF NOT EXISTS support_tickets_order_unique_idx ON support_ti
 ALTER TABLE support_tickets ADD COLUMN IF NOT EXISTS evidence_photos JSONB NOT NULL DEFAULT '[]'::jsonb;
 ALTER TABLE support_tickets ADD COLUMN IF NOT EXISTS requested_refund_inr DOUBLE PRECISION NOT NULL DEFAULT 0;
 ALTER TABLE support_tickets ADD COLUMN IF NOT EXISTS review_note TEXT;
+ALTER TABLE group_order_items ADD COLUMN IF NOT EXISTS avatar_id TEXT;
+
+CREATE TABLE IF NOT EXISTS group_chat_messages (
+  id TEXT PRIMARY KEY,
+  group_order_id TEXT NOT NULL REFERENCES group_orders(id) ON DELETE CASCADE,
+  sender_role TEXT NOT NULL,
+  sender_name TEXT NOT NULL,
+  avatar_id TEXT,
+  mood TEXT,
+  body TEXT NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS group_chat_messages_room_idx ON group_chat_messages(group_order_id);
 
 CREATE TABLE IF NOT EXISTS ticket_messages (
   id TEXT PRIMARY KEY,

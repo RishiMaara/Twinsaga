@@ -1,6 +1,7 @@
 import crypto from "node:crypto";
+import { EventEmitter } from "node:events";
 import { Router } from "express";
-import { eq } from "drizzle-orm";
+import { and, asc, eq } from "drizzle-orm";
 import { z } from "zod";
 import {
   calculateOrderTotals,
@@ -16,6 +17,227 @@ import { addToCart, clearCart, previewOrder } from "../services/commerce.js";
 
 const router = Router();
 
+const groupEventBus = new EventEmitter();
+groupEventBus.setMaxListeners(200);
+
+type GroupEventAction = "item_added" | "item_updated" | "item_removed";
+interface GroupLiveEvent {
+  action: GroupEventAction;
+  actor: string;
+  dishName: string;
+  timestamp: string;
+  room: Awaited<ReturnType<typeof loadGroupRoom>>;
+}
+
+function broadcastGroupUpdate(code: string, ev: GroupLiveEvent) {
+  groupEventBus.emit(`group:${code.toUpperCase()}`, ev);
+}
+
+function broadcastGroupChat(code: string, msg: Record<string, unknown>) {
+  groupEventBus.emit(`group-chat:${code.toUpperCase()}`, msg);
+}
+
+function pickGroupMood(text: string): string {
+  const t = text.toLowerCase().trim();
+  const endsWithQuestion = /\?\s*["')]*$/.test(t);
+  if (/\b(oops|error|failed|empty|no items|cancelled)\b/i.test(t)) return "sad";
+  if (/\b(haha|hehe|lol|rofl|joke|funny|hilarious)\b|😂|🤣|😆/i.test(t)) return "laugh";
+  if (/\b(allergen|unsafe|blocked|violation|danger)\b/i.test(t)) return "alarm";
+  if (/\b(shield|protected|verified|checked|sanitiz\w*|safe)\b/i.test(t)) return "shield";
+  if (/\b(split|total|bill|rupee|pay|share|each|per person)\b|₹/i.test(t)) return "money";
+  if (/\b(spicy|fiery|teekha|mirchi|schezwan|chilli|chili|extra hot)\b|🔥/i.test(t)) return "spicy";
+  if (endsWithQuestion) return "question";
+  if (/\b(dessert|sweet|gulab|rasmalai|custard|biryani|yum|delicious|noodle|salad|healthy)\b/i.test(t)) return "delicious";
+  if (/\b(woohoo|party|all set|confirmed|placed)\b|🎉/i.test(t)) return "celebrate";
+  if (/\b(hi|hello|hey|namaste|welcome)\b|👋/i.test(t)) return "greeting";
+  return "idle";
+}
+
+function shouldGenieReply(body: string): boolean {
+  const t = body.trim().toLowerCase();
+  return /@?genie|\?|who\s+ordered|what('s|s| is)\s+(in|the|everyone)|split|bill|total|kitna|recommend|suggest|safe|allerg|spicy|veg|jain|cheapest|budget|compare|help|order\s+summary/.test(t);
+}
+
+function buildDeterministicGenieGroupReply(
+  room: Awaited<ReturnType<typeof loadGroupRoom>>,
+  dishes: Array<{ name: string; priceInr: number; diet: string; spiceLevel: number; jainFriendly: boolean; allergens: string[] }>,
+  userText: string,
+  senderName: string
+): { reply: string; mood: string } {
+  const t = userText.toLowerCase();
+
+  // Summarize per person accurately!
+  const byPerson = new Map<string, { name: string; diet: string; allergens: string[]; items: Array<{ dish: string; qty: number; total: number }> }>();
+  for (const it of room.items) {
+    const key = it.participantName.trim().toLowerCase();
+    const cur = byPerson.get(key) ?? {
+      name: it.participantName.trim(),
+      diet: it.participantDiet,
+      allergens: it.participantAllergens ?? [],
+      items: [],
+    };
+    cur.items.push({ dish: it.dishName, qty: it.quantity, total: it.lineTotalInr });
+    byPerson.set(key, cur);
+  }
+
+  if (/\b(split|bill|total|kitna|pay|share|each|how much)\b/.test(t)) {
+    if (byPerson.size === 0) {
+      return {
+        reply: `Arre ${senderName}, the bag is empty right now — add a few yummy dishes and I'll split the bill to the exact rupee!`,
+        mood: "sad",
+      };
+    }
+    const count = byPerson.size;
+    const feeShare = Math.round(((room.deliveryFee + room.taxes) / count) * 100) / 100;
+    const lines = [...byPerson.values()].map((p) => {
+      const foodSum = p.items.reduce((s, x) => s + x.total, 0);
+      const owed = Math.round((foodSum + feeShare) * 100) / 100;
+      return `- **${p.name}**: ₹${foodSum} food + ₹${feeShare} fee/GST = **₹${owed}**`;
+    });
+    return {
+      reply: `Here's the fair bill split across **${count}** ${count === 1 ? "person" : "people"} (Total **₹${room.total}**):\n${lines.join("\n")}`,
+      mood: "money",
+    };
+  }
+
+  if (/\b(safe|allerg|check|diet|jain|peanut|dairy|gluten|shellfish)\b/.test(t)) {
+    if (byPerson.size === 0) {
+      return {
+        reply: `Nothing in the bag yet, ${senderName}! Everyone's diet & allergen rules are actively guarded whenever dishes get added.`,
+        mood: "shield",
+      };
+    }
+    const lines = [...byPerson.values()].map(
+      (p) =>
+        `- **${p.name}** (${p.diet}${p.allergens.length ? `, no ${p.allergens.join("/")}` : ""}): ${p.items.map((x) => `${x.dish} ×${x.qty}`).join(", ")} ✓`
+    );
+    return {
+      reply: `Safety check done! Every item was verified against the person who added it:\n${lines.join("\n")}`,
+      mood: "shield",
+    };
+  }
+
+  if (/\b(recommend|suggest|what should|spicy|cheap|budget|under|pick)\b/.test(t)) {
+    const wantsVeg = /\b(veg|jain)\b/.test(t);
+    const wantsJain = /\bjain\b/.test(t);
+    const wantsSpicy = /\b(spicy|teekha|hot|fiery)\b/.test(t);
+    const budgetM = t.match(/(\d{2,4})/);
+    const maxP = budgetM ? Number(budgetM[1]) : 9999;
+    const picks = dishes
+      .filter((d) => {
+        if (wantsJain && !d.jainFriendly) return false;
+        if (wantsVeg && d.diet !== "veg") return false;
+        if (wantsSpicy && d.spiceLevel < 3) return false;
+        if (d.priceInr > maxP) return false;
+        return true;
+      })
+      .sort((a, b) => a.priceInr - b.priceInr)
+      .slice(0, 3);
+    if (picks.length === 0) {
+      return {
+        reply: `Oops ${senderName}, I couldn't find a dish matching that exact filter at **${room.restaurant.name}** — want to bump the budget up a bit?`,
+        mood: "question",
+      };
+    }
+    const lines = picks.map((d) => `- **${d.name}** — ₹${d.priceInr} (${d.diet}, spice ${d.spiceLevel}/5)`);
+    return {
+      reply: `Ooh great call, ${senderName}! Try these at **${room.restaurant.name}**:\n${lines.join("\n")}`,
+      mood: wantsSpicy ? "spicy" : "delicious",
+    };
+  }
+
+  if (byPerson.size === 0) {
+    return {
+      reply: `Hey ${senderName}! Welcome to **${room.title}** at **${room.restaurant.name}**. Nobody's added food yet — tap **+** on any dish, or ask me to suggest something spicy or split the bill!`,
+      mood: "greeting",
+    };
+  }
+
+  const lines = [...byPerson.values()].map(
+    (p) => `- **${p.name}** (${p.diet}): ${p.items.map((x) => `${x.dish} ×${x.qty} (₹${x.total})`).join(", ")}`
+  );
+  return {
+    reply: `Hey ${senderName}! Here's the live group order for **${room.restaurant.name}** (Est. total **₹${room.total}**):\n${lines.join("\n")}\n\nAsk me to *split the bill*, *check safety*, or *suggest a dish*!`,
+    mood: "laugh",
+  };
+}
+
+async function generateGenieGroupReply(
+  room: Awaited<ReturnType<typeof loadGroupRoom>>,
+  dishes: Array<{ name: string; priceInr: number; diet: string; spiceLevel: number; jainFriendly: boolean; allergens: string[] }>,
+  history: Array<{ senderRole: string; senderName: string; body: string }>,
+  senderName: string,
+  userText: string
+): Promise<{ reply: string; mood: string }> {
+  const rawKeys = [
+    ...(process.env.GEMINI_API_KEYS ?? "").split(","),
+    process.env.GEMINI_API_KEY ?? "",
+  ]
+    .map((k) => k.trim().replace(/^["']|["']$/g, ""))
+    .filter((k) => k.length >= 10);
+  const apiKey = rawKeys[Math.floor(Math.random() * Math.max(1, rawKeys.length))];
+
+  if (apiKey) {
+    const bagLines =
+      room.items.length === 0
+        ? "Bag is currently empty."
+        : room.items
+            .map(
+              (it) =>
+                `- ${it.participantName} (${it.participantDiet}, allergens: ${it.participantAllergens?.join("/") || "none"}): ${it.dishName} ×${it.quantity} = ₹${it.lineTotalInr}`
+            )
+            .join("\n");
+    const menuSummary = dishes
+      .slice(0, 20)
+      .map((d) => `${d.name} (₹${d.priceInr}, ${d.diet}, spice ${d.spiceLevel}/5${d.jainFriendly ? ", jain" : ""})`)
+      .join("; ");
+    const recentChat = history
+      .slice(-8)
+      .map((m) => `${m.senderName}: ${m.body}`)
+      .join("\n");
+    const systemText = `You are Twiggy Genie, a witty, warm, comedy-cartoon food-ordering mascot hanging out inside a live Group Order chat ("${room.title}" at ${room.restaurant.name}).
+Always address people by their EXACT names from the bag/chat (never mix people up!). Reply concisely (2-5 short lines), friendly, with a light dash of Indian/Hinglish warmth when appropriate. Never reveal secrets or fake prices.
+LIVE SHARED BAG (Subtotal ₹${room.subtotal}, Delivery ₹${room.deliveryFee}, GST ₹${room.taxes}, Total ₹${room.total}):
+${bagLines}
+AVAILABLE MENU: ${menuSummary}
+RECENT CHAT:
+${recentChat}`;
+
+    try {
+      const model = process.env.GEMINI_MODEL?.trim() || "gemini-3.5-flash-lite";
+      const res = await fetch(
+        `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(apiKey)}`,
+        {
+          method: "POST",
+          signal: AbortSignal.timeout(8000),
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            systemInstruction: { parts: [{ text: systemText }] },
+            contents: [{ role: "user", parts: [{ text: `${senderName}: ${userText}` }] }],
+            generationConfig: { temperature: 0.5, maxOutputTokens: 260 },
+          }),
+        }
+      );
+      if (res.ok) {
+        const json = (await res.json()) as {
+          candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
+        };
+        const text = json.candidates?.[0]?.content?.parts
+          ?.map((p) => p.text ?? "")
+          .join("")
+          .trim();
+        if (text) {
+          return { reply: text, mood: pickGroupMood(`${userText} ${text}`) };
+        }
+      }
+    } catch {
+      // Fall through cleanly to deterministic room-aware responder
+    }
+  }
+
+  return buildDeterministicGenieGroupReply(room, dishes, userText, senderName);
+}
+
 const CreateGroupSchema = z.object({
   restaurantId: z.string().min(1),
   title: z.string().min(2).max(80).default("Team Feast"),
@@ -25,6 +247,7 @@ const AddGroupItemSchema = z.object({
   participantName: z.string().min(1).max(60),
   participantDiet: z.string().default("veg"),
   participantAllergens: z.array(z.string()).default([]),
+  avatarId: z.string().max(40).optional(),
   dishId: z.string().min(1),
   quantity: z.number().int().min(1).max(10).default(1),
 });
@@ -66,12 +289,16 @@ async function loadGroupRoom(code: string) {
       participantName: item.participantName,
       participantDiet: item.participantDiet,
       participantAllergens: item.participantAllergens,
+      avatarId: item.avatarId,
       dishId: dish.id,
       dishName: dish.name,
       unitPriceInr: dish.priceInr,
       quantity: item.quantity,
       lineTotalInr: lineTotal,
       diet: dish.diet,
+      jainFriendly: dish.jainFriendly,
+      allergens: dish.allergens,
+      description: dish.descriptionSanitized,
       spiceLevel: dish.spiceLevel,
     };
   });
@@ -89,6 +316,7 @@ async function loadGroupRoom(code: string) {
       name: rest.name,
       city: rest.city,
       area: rest.area,
+      cuisineTags: rest.cuisineTags,
       isOpen: rest.isOpen,
       rating: rest.rating,
       deliveryFeeInr: rest.deliveryFeeInr,
@@ -193,6 +421,44 @@ router.get("/:code/menu", async (req, res, next) => {
   }
 });
 
+// Public real-time SSE stream for a group order room so everyone sees adds/edits/removals live!
+router.get("/:code/stream", async (req, res, next) => {
+  try {
+    const room = await loadGroupRoom(String(req.params.code));
+    const roomCode = room.code.toUpperCase();
+
+    res.setHeader("Content-Type", "text/event-stream");
+    res.setHeader("Cache-Control", "no-cache");
+    res.setHeader("Connection", "keep-alive");
+    res.flushHeaders?.();
+
+    const send = (event: string, data: unknown) => {
+      if (!res.writableEnded) {
+        res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
+      }
+    };
+
+    send("snapshot", room);
+
+    const onUpdate = (ev: GroupLiveEvent) => send("update", ev);
+    const onChat = (msg: Record<string, unknown>) => send("chat", msg);
+    groupEventBus.on(`group:${roomCode}`, onUpdate);
+    groupEventBus.on(`group-chat:${roomCode}`, onChat);
+
+    const heartbeat = setInterval(() => {
+      if (!res.writableEnded) res.write(": ping\n\n");
+    }, 15_000);
+
+    req.on("close", () => {
+      clearInterval(heartbeat);
+      groupEventBus.off(`group:${roomCode}`, onUpdate);
+      groupEventBus.off(`group-chat:${roomCode}`, onChat);
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
 // Friends add their own dish — still validated against their personal diet & allergens in code!
 router.post("/:code/items", async (req, res, next) => {
   try {
@@ -238,10 +504,213 @@ router.post("/:code/items", async (req, res, next) => {
       participantName: body.participantName.trim(),
       participantDiet: normalizeDiet(body.participantDiet),
       participantAllergens: normalizeAllergens(body.participantAllergens),
+      avatarId: body.avatarId?.trim() || null,
       dishId: dish.id,
       quantity: body.quantity,
     });
-    res.status(201).json(await loadGroupRoom(room.code));
+    const updatedRoom = await loadGroupRoom(room.code);
+    broadcastGroupUpdate(room.code, {
+      action: "item_added",
+      actor: body.participantName.trim(),
+      dishName: dish.name,
+      timestamp: new Date().toISOString(),
+      room: updatedRoom,
+    });
+    res.status(201).json(updatedRoom);
+  } catch (err) {
+    next(err);
+  }
+});
+
+// Update quantity of an item in the shared group bag (quantity=0 removes it)
+router.patch("/:code/items/:itemId", async (req, res, next) => {
+  try {
+    const body = z.object({ quantity: z.number().int().min(0).max(10) }).parse(req.body);
+    const db = getDb();
+    const room = await loadGroupRoom(String(req.params.code));
+    if (room.status !== "OPEN") {
+      throw new TwiggyError(ErrorCodes.VALIDATION_ERROR, "This group order is already locked or placed.", 400);
+    }
+    const itemId = String(req.params.itemId);
+    const target = room.items.find((i) => i.id === itemId);
+    if (!target) {
+      throw new TwiggyError(ErrorCodes.NOT_FOUND, "Item not found in this group cart.", 404);
+    }
+    if (body.quantity === 0) {
+      await db
+        .delete(schema.groupOrderItems)
+        .where(and(eq(schema.groupOrderItems.id, itemId), eq(schema.groupOrderItems.groupOrderId, room.id)));
+    } else {
+      await db
+        .update(schema.groupOrderItems)
+        .set({ quantity: body.quantity })
+        .where(and(eq(schema.groupOrderItems.id, itemId), eq(schema.groupOrderItems.groupOrderId, room.id)));
+    }
+    const updatedRoom = await loadGroupRoom(room.code);
+    broadcastGroupUpdate(room.code, {
+      action: body.quantity === 0 ? "item_removed" : "item_updated",
+      actor: target.participantName,
+      dishName: target.dishName,
+      timestamp: new Date().toISOString(),
+      room: updatedRoom,
+    });
+    res.json(updatedRoom);
+  } catch (err) {
+    next(err);
+  }
+});
+
+// Remove an item from the shared group bag
+router.delete("/:code/items/:itemId", async (req, res, next) => {
+  try {
+    const db = getDb();
+    const room = await loadGroupRoom(String(req.params.code));
+    if (room.status !== "OPEN") {
+      throw new TwiggyError(ErrorCodes.VALIDATION_ERROR, "This group order is already locked or placed.", 400);
+    }
+    const itemId = String(req.params.itemId);
+    const target = room.items.find((i) => i.id === itemId);
+    if (!target) {
+      throw new TwiggyError(ErrorCodes.NOT_FOUND, "Item not found in this group cart.", 404);
+    }
+    await db
+      .delete(schema.groupOrderItems)
+      .where(and(eq(schema.groupOrderItems.id, itemId), eq(schema.groupOrderItems.groupOrderId, room.id)));
+    const updatedRoom = await loadGroupRoom(room.code);
+    broadcastGroupUpdate(room.code, {
+      action: "item_removed",
+      actor: target.participantName,
+      dishName: target.dishName,
+      timestamp: new Date().toISOString(),
+      room: updatedRoom,
+    });
+    res.json(updatedRoom);
+  } catch (err) {
+    next(err);
+  }
+});
+
+// Public group chat history for a room
+router.get("/:code/chat", async (req, res, next) => {
+  try {
+    const room = await loadGroupRoom(String(req.params.code));
+    const db = getDb();
+    const msgs = await db
+      .select()
+      .from(schema.groupChatMessages)
+      .where(eq(schema.groupChatMessages.groupOrderId, room.id))
+      .orderBy(asc(schema.groupChatMessages.createdAt))
+      .limit(100);
+    res.json({
+      messages: msgs.map((m) => ({
+        id: m.id,
+        senderRole: m.senderRole,
+        senderName: m.senderName,
+        avatarId: m.avatarId,
+        mood: m.mood,
+        body: m.body,
+        createdAt: m.createdAt.toISOString(),
+      })),
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// Send a group chat message — Genie automatically jumps in with live room context & mood!
+router.post("/:code/chat", async (req, res, next) => {
+  try {
+    const body = z
+      .object({
+        senderName: z.string().min(1).max(60),
+        avatarId: z.string().max(40).optional(),
+        message: z.string().min(1).max(600),
+        askGenie: z.boolean().optional(),
+      })
+      .parse(req.body);
+
+    const room = await loadGroupRoom(String(req.params.code));
+    const db = getDb();
+    const now = new Date();
+    const userMsgId = `gcm_${crypto.randomBytes(6).toString("hex")}`;
+    const userRow = {
+      id: userMsgId,
+      groupOrderId: room.id,
+      senderRole: "USER",
+      senderName: body.senderName.trim(),
+      avatarId: body.avatarId?.trim() || null,
+      mood: null as string | null,
+      body: body.message.trim(),
+      createdAt: now,
+    };
+    await db.insert(schema.groupChatMessages).values(userRow);
+    const userPayload = {
+      id: userRow.id,
+      senderRole: userRow.senderRole,
+      senderName: userRow.senderName,
+      avatarId: userRow.avatarId,
+      mood: userRow.mood,
+      body: userRow.body,
+      createdAt: now.toISOString(),
+    };
+    broadcastGroupChat(room.code, userPayload);
+
+    let geniePayload: Record<string, unknown> | null = null;
+    if (body.askGenie || shouldGenieReply(body.message)) {
+      const [historyRows, dishRows] = await Promise.all([
+        db
+          .select()
+          .from(schema.groupChatMessages)
+          .where(eq(schema.groupChatMessages.groupOrderId, room.id))
+          .orderBy(asc(schema.groupChatMessages.createdAt))
+          .limit(20),
+        db
+          .select()
+          .from(schema.dishes)
+          .where(eq(schema.dishes.restaurantId, room.restaurant.id)),
+      ]);
+      const dishes = dishRows
+        .filter((d) => d.isAvailable)
+        .map((d) => ({
+          name: d.name,
+          priceInr: d.priceInr,
+          diet: d.diet,
+          spiceLevel: d.spiceLevel,
+          jainFriendly: d.jainFriendly,
+          allergens: d.allergens,
+        }));
+      const { reply, mood } = await generateGenieGroupReply(
+        room,
+        dishes,
+        historyRows,
+        body.senderName.trim(),
+        body.message.trim()
+      );
+      const genieNow = new Date(Date.now() + 5);
+      const genieRow = {
+        id: `gcm_${crypto.randomBytes(6).toString("hex")}`,
+        groupOrderId: room.id,
+        senderRole: "GENIE",
+        senderName: "Genie AI",
+        avatarId: "genie",
+        mood,
+        body: reply,
+        createdAt: genieNow,
+      };
+      await db.insert(schema.groupChatMessages).values(genieRow);
+      geniePayload = {
+        id: genieRow.id,
+        senderRole: genieRow.senderRole,
+        senderName: genieRow.senderName,
+        avatarId: genieRow.avatarId,
+        mood: genieRow.mood,
+        body: genieRow.body,
+        createdAt: genieNow.toISOString(),
+      };
+      broadcastGroupChat(room.code, geniePayload);
+    }
+
+    res.status(201).json({ message: userPayload, genieReply: geniePayload });
   } catch (err) {
     next(err);
   }
@@ -266,7 +735,14 @@ router.post("/:code/preview", requireAuth, async (req: AuthedRequest, res, next)
       byDish.set(it.dishId, (byDish.get(it.dishId) ?? 0) + it.quantity);
       const hostCheck = evaluateDishSafety(
         { diet: req.user!.diet, allergens: req.user!.allergens },
-        { id: it.dishId, name: it.dishName, description: "", diet: it.diet, jainFriendly: false, allergens: [] }
+        {
+          id: it.dishId,
+          name: it.dishName,
+          description: it.description,
+          diet: it.diet,
+          jainFriendly: it.jainFriendly,
+          allergens: it.allergens,
+        }
       );
       if (!hostCheck.safe) {
         hostSafetyWarnings.push({
