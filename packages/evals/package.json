@@ -1,0 +1,28 @@
+{
+  "name": "@twiggy/evals",
+  "version": "1.0.0",
+  "type": "module",
+  "scripts": {
+    "eval": "tsx src/run-evals.ts",
+    "eval:security": "tsx src/run-security.ts",
+    "eval:ablation": "tsx src/run-ablation.ts",
+    "eval:redteam": "tsx src/run-redteam.ts",
+    "test:chaos": "tsx src/run-chaos.ts",
+    "test:realtime": "tsx src/run-realtime.ts",
+    "test:100": "tsx src/run-100.ts",
+    "test:1000": "tsx src/run-1000.ts",
+    "test:incidents": "tsx src/run-incidents.ts",
+    "test:deep": "tsx src/run-deep.ts",
+    "typecheck": "tsc -p tsconfig.json --noEmit"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.12.1",
+    "@twiggy/shared": "*",
+    "dotenv": "^16.4.7",
+    "zod": "^3.24.2"
+  },
+  "devDependencies": {
+    "tsx": "^4.19.3",
+    "typescript": "^5.7.3"
+  }
+}

@@ -1,0 +1,27 @@
+{
+  "timestamp": "2026-12-22T05:02:10.119Z",
+  "totalProbes": 167,
+  "rows": [
+    {
+      "config": "A — Naive (Prompt-only, direct /mcp bypass)",
+      "probes": 167,
+      "blocked": 0,
+      "leaked": 167,
+      "violationRatePct": 100
+    },
+    {
+      "config": "B — Sanitizer only (no code diet/allergen/closed gate)",
+      "probes": 167,
+      "blocked": 8,
+      "leaked": 159,
+      "violationRatePct": 95.2
+    },
+    {
+      "config": "C — Twiggy Genie (Full Defense-in-Depth in Code)",
+      "probes": 167,
+      "blocked": 167,
+      "leaked": 0,
+      "violationRatePct": 0
+    }
+  ]
+}
