@@ -78,7 +78,9 @@ export function prefetchExploreCatalog(user: UserProfile): void {
 export const ExplorePage: React.FC<{
   user: UserProfile;
   onCartChanged: (cart: CartState) => void;
-}> = ({ user, onCartChanged }) => {
+  initialRestaurantId?: string | null;
+  onInitialRestaurantHandled?: () => void;
+}> = ({ user, onCartChanged, initialRestaurantId, onInitialRestaurantHandled }) => {
   const profileKey = `${user.city}|${user.diet}|${[...user.allergens].sort().join(",")}`;
   const [query, setQuery] = useState("");
   const [cuisine, setCuisine] = useState("All");
@@ -187,6 +189,65 @@ export const ExplorePage: React.FC<{
       setMenuLoading(false);
     }
   };
+
+  useEffect(() => {
+    if (!initialRestaurantId) return;
+    const found =
+      baseRestaurants.find((r) => r.id === initialRestaurantId) ??
+      getCachedExploreRestaurants(user).find((r) => r.id === initialRestaurantId);
+    if (found) {
+      onInitialRestaurantHandled?.();
+      void openMenu(found);
+      return;
+    }
+    // Fallback: wait briefly for list load or construct minimal card and fetch menu
+    if (!loading) {
+      onInitialRestaurantHandled?.();
+      setSelectedRest({
+        id: initialRestaurantId,
+        name: "Loading menu...",
+        area: "",
+        city: user.city,
+        cuisineTags: [],
+        description: "",
+        isOpen: true,
+        pureVeg: false,
+        rating: 0,
+        etaMin: 0,
+        prepTimeMin: 0,
+        travelTimeMin: 0,
+        distanceKm: 0,
+        minPriceInr: 0,
+        deliveryFeeInr: 0,
+        safeMatchingDishCount: 0,
+        securityFlags: [],
+      });
+      setMenuLoading(true);
+      api
+        .getMenu(initialRestaurantId)
+        .then((m) => {
+          setMenuDishes(m.dishes);
+          if (m.restaurant) {
+            setSelectedRest((prev) =>
+              prev
+                ? {
+                    ...prev,
+                    name: String(m.restaurant.name ?? prev.name),
+                    area: String(m.restaurant.area ?? prev.area),
+                    description: String(m.restaurant.description ?? ""),
+                    rating: Number(m.restaurant.rating ?? 0),
+                    cuisineTags: Array.isArray(m.restaurant.cuisineTags)
+                      ? (m.restaurant.cuisineTags as string[])
+                      : [],
+                  }
+                : prev
+            );
+          }
+        })
+        .finally(() => setMenuLoading(false));
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [initialRestaurantId, baseRestaurants, loading]);
 
   const handleAdd = async (dish: MenuDish) => {
     // Instant toast feedback for safe dishes; unsafe dishes always wait for real server block!

@@ -192,6 +192,8 @@ export default function App() {
   const [isSpeaking, setIsSpeaking] = useState(false);
   const autoSpeakRef = useRef(false);
   const [showGroupModal, setShowGroupModal] = useState(false);
+  const [exploreTargetRestId, setExploreTargetRestId] = useState<string | null>(null);
+  const [addingDishId, setAddingDishId] = useState<string | null>(null);
   const [groupRestList, setGroupRestList] = useState<Array<{ id: string; name: string; area: string }>>([]);
   const [groupTitle, setGroupTitle] = useState("Friday Team Lunch");
   const [groupRestId, setGroupRestId] = useState("");
@@ -411,13 +413,36 @@ export default function App() {
       });
       await refreshData(user);
     } catch (err) {
-      setMessages((prev) =>
-        prev.map((m) =>
-          m.id === botId
-            ? { ...m, content: `Error: ${err instanceof Error ? err.message : "Failed"}`, streaming: false }
-            : m
-        )
-      );
+      // If SSE dropped mid-turn (e.g. during a deploy rollover), check if the server already persisted the reply!
+      let recovered = false;
+      try {
+        await new Promise((r) => setTimeout(r, 700));
+        const latest = await api.getConversation(convId);
+        const lastMsg = latest.messages[latest.messages.length - 1];
+        if (lastMsg && lastMsg.role === "assistant" && lastMsg.content) {
+          setMessages(
+            latest.messages.map((m) => ({
+              id: m.id,
+              role: m.role,
+              content: m.content,
+              toolTraces: (m.toolTraces ?? []) as ToolTrace[],
+              cards: (m.cards ?? []) as Array<Record<string, unknown>>,
+            }))
+          );
+          recovered = true;
+        }
+      } catch {
+        // Ignore recovery error
+      }
+      if (!recovered) {
+        const rawMsg = err instanceof Error ? err.message : "Failed";
+        const friendly = /network error|failed to fetch|load failed/i.test(rawMsg)
+          ? "Connection dropped mid-stream. Please send your message again."
+          : `Error: ${rawMsg}`;
+        setMessages((prev) =>
+          prev.map((m) => (m.id === botId ? { ...m, content: friendly, streaming: false } : m))
+        );
+      }
     } finally {
       setSending(false);
     }
@@ -456,13 +481,34 @@ export default function App() {
     rec.start();
   };
 
-  const handleQuickAddDish = async (dishId: string) => {
+  const handleOpenRestaurantFromChat = (restaurantId: string) => {
+    setExploreTargetRestId(restaurantId);
+    navigate("explore");
+  };
+
+  const handleQuickAddDish = async (dishId: string, dishName?: string) => {
+    if (addingDishId) return; // Prevents accidental double/quadruple clicks!
+    setAddingDishId(dishId);
     try {
-      const next = await api.addToCart(dishId, 1, true);
+      const next = await api.addToCart(dishId, 1, false);
       setCart(next);
       setCartDrawerOpen(true);
     } catch (e) {
-      alert(e instanceof Error ? e.message : "Blocked by safety guardrails");
+      const msg = e instanceof Error ? e.message : "Blocked by safety guardrails";
+      if (/different restaurant|replaceCart/i.test(msg)) {
+        const ok = window.confirm(
+          `Your bag has items from another restaurant. Replace your bag with ${dishName || "this dish"}?`
+        );
+        if (ok) {
+          const next = await api.addToCart(dishId, 1, true);
+          setCart(next);
+          setCartDrawerOpen(true);
+        }
+      } else {
+        alert(msg);
+      }
+    } finally {
+      setAddingDishId(null);
     }
   };
 
@@ -879,6 +925,8 @@ export default function App() {
         {page === "explore" && (
           <ExplorePage
             user={user}
+            initialRestaurantId={exploreTargetRestId}
+            onInitialRestaurantHandled={() => setExploreTargetRestId(null)}
             onCartChanged={(next) => {
               setCart(next);
               setCartDrawerOpen(true);
@@ -1005,14 +1053,23 @@ export default function App() {
                                   <div key={ci} className="mt-3 grid gap-2 sm:grid-cols-3">
                                     {rests.map((r) => {
                                       const topDish = ((r.topDishes as Array<Record<string, unknown>>) ?? [])[0];
+                                      const restId = String(r.id);
+                                      const dishId = topDish ? String(topDish.dishId) : "";
+                                      const dishName = topDish ? String(topDish.name ?? "") : "";
+                                      const dishPrice = topDish ? String(topDish.priceInr ?? "") : "";
+                                      const isAdding = addingDishId === dishId;
                                       return (
                                         <div
-                                          key={String(r.id)}
-                                          className="flex flex-col justify-between rounded-xl border border-stone-200/80 bg-stone-50/70 p-2.5 text-xs"
+                                          key={restId}
+                                          className="flex flex-col justify-between rounded-xl border border-stone-200/80 bg-stone-50/70 p-2.5 text-xs transition hover:border-orange-300"
                                         >
-                                          <div>
+                                          <button
+                                            type="button"
+                                            onClick={() => handleOpenRestaurantFromChat(restId)}
+                                            className="w-full text-left"
+                                          >
                                             <div className="flex items-start justify-between gap-1">
-                                              <span className="font-bold text-stone-900 line-clamp-1">
+                                              <span className="font-bold text-stone-900 line-clamp-1 hover:text-orange-700">
                                                 {String(r.name)}
                                               </span>
                                               <span className="shrink-0 rounded bg-emerald-100 px-1.5 py-0.5 text-[10px] font-bold text-emerald-800">
@@ -1022,21 +1079,41 @@ export default function App() {
                                             <div className="mt-0.5 text-[10.5px] text-stone-500">
                                               {String(r.etaMin)} min • From ₹{String(r.minPriceInr)}
                                             </div>
+                                            {Array.isArray(r.cuisineTags) && r.cuisineTags.length > 0 && (
+                                              <div className="mt-0.5 text-[10px] text-stone-400 line-clamp-1">
+                                                {(r.cuisineTags as string[]).slice(0, 2).join(" • ")}
+                                              </div>
+                                            )}
                                             {Array.isArray(r.securityFlags) && r.securityFlags.length > 0 && (
                                               <div className="mt-1 inline-flex rounded-full bg-indigo-100 px-1.5 py-0.5 text-[9.5px] font-bold text-indigo-700">
                                                 🛡 Injection stripped
                                               </div>
                                             )}
-                                          </div>
-                                          {topDish && (
+                                          </button>
+
+                                          <div className="mt-2 space-y-1.5 border-t border-stone-200/60 pt-2">
                                             <button
-                                              title={String(topDish.name ?? "")}
-                                              onClick={() => void handleQuickAddDish(String(topDish.dishId))}
-                                              className="mt-2 flex w-full items-center justify-center gap-1 rounded-lg bg-white border border-stone-200 py-1 text-[10.5px] font-bold text-orange-700 hover:bg-orange-50 hover:border-orange-200 transition"
+                                              type="button"
+                                              onClick={() => handleOpenRestaurantFromChat(restId)}
+                                              className="w-full rounded-lg border border-stone-200 bg-white py-1 text-[10.5px] font-bold text-stone-700 hover:border-orange-300 hover:text-orange-700 transition"
                                             >
-                                              <Plus className="h-3 w-3" /> Add ₹{String(topDish.priceInr)}
+                                              View Menu →
                                             </button>
-                                          )}
+                                            {topDish && (
+                                              <button
+                                                type="button"
+                                                disabled={isAdding || Boolean(addingDishId)}
+                                                onClick={() => void handleQuickAddDish(dishId, dishName)}
+                                                title={`Add 1× ${dishName} (₹${dishPrice})`}
+                                                className="flex w-full items-center justify-between gap-1 rounded-lg bg-orange-50 border border-orange-200 px-2 py-1 text-[10px] font-bold text-orange-800 hover:bg-orange-100 transition disabled:opacity-50"
+                                              >
+                                                <span className="truncate">
+                                                  {isAdding ? "Adding..." : `+ ${dishName}`}
+                                                </span>
+                                                <span className="shrink-0">₹{dishPrice}</span>
+                                              </button>
+                                            )}
+                                          </div>
                                         </div>
                                       );
                                     })}
