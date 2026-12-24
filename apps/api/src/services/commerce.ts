@@ -272,21 +272,22 @@ export async function getMenu(
   }
 ) {
   const db = getDb();
-  const rRows = await db
-    .select()
-    .from(schema.restaurants)
-    .where(eq(schema.restaurants.id, restaurantId))
-    .limit(1);
+  const [rRows, allDishes] = await Promise.all([
+    db
+      .select()
+      .from(schema.restaurants)
+      .where(eq(schema.restaurants.id, restaurantId))
+      .limit(1),
+    db
+      .select()
+      .from(schema.dishes)
+      .where(eq(schema.dishes.restaurantId, restaurantId)),
+  ]);
 
   if (rRows.length === 0) {
     throw new TwiggyError(ErrorCodes.NOT_FOUND, `Restaurant "${restaurantId}" not found.`, 404);
   }
   const rest = rRows[0];
-
-  const allDishes = await db
-    .select()
-    .from(schema.dishes)
-    .where(eq(schema.dishes.restaurantId, restaurantId));
 
   const queryLower = (options?.query ?? "").trim().toLowerCase();
   const catLower = (options?.category ?? "").trim().toLowerCase();
@@ -1218,13 +1219,23 @@ export async function getOrderHistory(user: UserProfile, limit = 15) {
     .orderBy(desc(schema.orders.placedAt))
     .limit(Math.max(1, Math.min(50, limit)));
 
-  const out = [];
-  for (const order of rows) {
-    const items = await db
-      .select()
-      .from(schema.orderItems)
-      .where(eq(schema.orderItems.orderId, order.id));
-    out.push({
+  if (rows.length === 0) return [];
+  // Batch-load all order items in ONE query instead of N+1 round-trips!
+  const orderIds = rows.map((o) => o.id);
+  const allItems = await db
+    .select()
+    .from(schema.orderItems)
+    .where(inArray(schema.orderItems.orderId, orderIds));
+  const itemsByOrder = new Map<string, Array<typeof schema.orderItems.$inferSelect>>();
+  for (const item of allItems) {
+    const bucket = itemsByOrder.get(item.orderId) ?? [];
+    bucket.push(item);
+    itemsByOrder.set(item.orderId, bucket);
+  }
+
+  return rows.map((order) => {
+    const items = itemsByOrder.get(order.id) ?? [];
+    return {
       orderId: order.id,
       restaurantId: order.restaurantId,
       restaurantName: order.restaurantName,
@@ -1239,9 +1250,8 @@ export async function getOrderHistory(user: UserProfile, limit = 15) {
         unitPriceInr: i.unitPriceInr,
         spiceLevel: i.spiceLevel,
       })),
-    });
-  }
-  return out;
+    };
+  });
 }
 
 /** G2 — Preference memory derived from past orders */

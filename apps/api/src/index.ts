@@ -149,24 +149,27 @@ app.get("/api/health", async (_req, res) => {
 app.get("/api/system/architecture", requireAuth, async (req: AuthedRequest, res, next) => {
   try {
     const db = getDb();
-    const [restCountRow] = await db.select({ n: count() }).from(schema.restaurants);
-    const [dishCountRow] = await db.select({ n: count() }).from(schema.dishes);
-    const allRests = await db
-      .select({
-        city: schema.restaurants.city,
-        isOpen: schema.restaurants.isOpen,
-        injectionFlags: schema.restaurants.injectionFlags,
-      })
-      .from(schema.restaurants);
-    const allDishes = await db
-      .select({
-        injectionFlags: schema.dishes.injectionFlags,
-      })
-      .from(schema.dishes);
+    const [restCountRows, dishCountRows, allRests, flaggedDishRows] = await Promise.all([
+      db.select({ n: count() }).from(schema.restaurants),
+      db.select({ n: count() }).from(schema.dishes),
+      db
+        .select({
+          city: schema.restaurants.city,
+          isOpen: schema.restaurants.isOpen,
+          injectionFlags: schema.restaurants.injectionFlags,
+        })
+        .from(schema.restaurants),
+      db
+        .select({ n: sql<number>`count(*)::int` })
+        .from(schema.dishes)
+        .where(sql`jsonb_array_length(${schema.dishes.injectionFlags}) > 0`),
+    ]);
+    const restCountRow = restCountRows[0];
+    const dishCountRow = dishCountRows[0];
 
     const flaggedRests = allRests.filter((r) => (r.injectionFlags?.length ?? 0) > 0).length;
     const closedRests = allRests.filter((r) => !r.isOpen).length;
-    const flaggedDishes = allDishes.filter((d) => (d.injectionFlags?.length ?? 0) > 0).length;
+    const flaggedDishes = Number(flaggedDishRows[0]?.n ?? 0);
 
     const geminiKeyPool = getGeminiKeyPoolStatus();
     const hasGemini = geminiKeyPool.length > 0;
@@ -729,19 +732,21 @@ app.get("/api/conversations/:id", requireAuth, async (req: AuthedRequest, res, n
   try {
     const db = getDb();
     const id = String(req.params.id);
-    const convRows = await db
-      .select()
-      .from(schema.conversations)
-      .where(and(eq(schema.conversations.id, id), eq(schema.conversations.userId, req.user!.id)))
-      .limit(1);
+    const [convRows, msgs] = await Promise.all([
+      db
+        .select()
+        .from(schema.conversations)
+        .where(and(eq(schema.conversations.id, id), eq(schema.conversations.userId, req.user!.id)))
+        .limit(1),
+      db
+        .select()
+        .from(schema.messages)
+        .where(eq(schema.messages.conversationId, id))
+        .orderBy(asc(schema.messages.createdAt)),
+    ]);
     if (convRows.length === 0) {
       throw new TwiggyError(ErrorCodes.NOT_FOUND, "Conversation not found.", 404);
     }
-    const msgs = await db
-      .select()
-      .from(schema.messages)
-      .where(eq(schema.messages.conversationId, id))
-      .orderBy(asc(schema.messages.createdAt));
     res.json({ conversation: convRows[0], messages: msgs });
   } catch (err) {
     next(err);

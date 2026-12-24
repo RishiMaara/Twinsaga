@@ -1,5 +1,5 @@
 import crypto from "node:crypto";
-import { and, asc, desc, eq, notInArray, sql } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, notInArray, sql } from "drizzle-orm";
 import { ErrorCodes, TwiggyError, type UserProfile } from "@twiggy/shared";
 import { getDb, schema } from "../db/index.js";
 import { recordEvent } from "./telemetry.js";
@@ -169,18 +169,20 @@ export async function creditWalletIdempotent(params: {
 
 export async function getWalletSummary(userId: string) {
   const db = getDb();
-  const [userRow] = await db
-    .select()
-    .from(schema.users)
-    .where(eq(schema.users.id, userId))
-    .limit(1);
-
-  const transactions = await db
-    .select()
-    .from(schema.walletTransactions)
-    .where(eq(schema.walletTransactions.userId, userId))
-    .orderBy(desc(schema.walletTransactions.createdAt))
-    .limit(30);
+  const [userRows, transactions] = await Promise.all([
+    db
+      .select({ walletBalanceInr: schema.users.walletBalanceInr })
+      .from(schema.users)
+      .where(eq(schema.users.id, userId))
+      .limit(1),
+    db
+      .select()
+      .from(schema.walletTransactions)
+      .where(eq(schema.walletTransactions.userId, userId))
+      .orderBy(desc(schema.walletTransactions.createdAt))
+      .limit(30),
+  ]);
+  const userRow = userRows[0];
 
   return {
     balanceInr: Math.round(Number(userRow?.walletBalanceInr ?? 0) * 100) / 100,
@@ -250,8 +252,74 @@ export async function listSupportTickets(userId: string) {
     .where(eq(schema.supportTickets.userId, userId))
     .orderBy(desc(schema.supportTickets.createdAt))
     .limit(30);
+  if (rows.length === 0) return [];
 
-  return Promise.all(rows.map(hydrateTicket));
+  // Batch-load messages, orders, and wallet refunds in 3 parallel queries (zero N+1!)
+  const ticketIds = rows.map((t) => t.id);
+  const orderIds = [...new Set(rows.map((t) => t.orderId))];
+  const [allMsgs, allOrders, allRefunds] = await Promise.all([
+    db
+      .select()
+      .from(schema.ticketMessages)
+      .where(inArray(schema.ticketMessages.ticketId, ticketIds))
+      .orderBy(asc(schema.ticketMessages.createdAt)),
+    db
+      .select({ id: schema.orders.id, restaurantName: schema.orders.restaurantName, totalInr: schema.orders.totalInr })
+      .from(schema.orders)
+      .where(inArray(schema.orders.id, orderIds)),
+    db
+      .select({ orderId: schema.walletTransactions.orderId, amt: schema.walletTransactions.amountInr })
+      .from(schema.walletTransactions)
+      .where(inArray(schema.walletTransactions.orderId, orderIds)),
+  ]);
+
+  const msgsByTicket = new Map<string, Array<typeof schema.ticketMessages.$inferSelect>>();
+  for (const m of allMsgs) {
+    const arr = msgsByTicket.get(m.ticketId) ?? [];
+    arr.push(m);
+    msgsByTicket.set(m.ticketId, arr);
+  }
+  const orderMap = new Map(allOrders.map((o) => [o.id, o]));
+  const refundedByOrder = new Map<string, number>();
+  for (const r of allRefunds) {
+    if (!r.orderId) continue;
+    refundedByOrder.set(r.orderId, (refundedByOrder.get(r.orderId) ?? 0) + Number(r.amt ?? 0));
+  }
+
+  return rows.map((t) => {
+    const order = orderMap.get(t.orderId);
+    const alreadyRefunded = Math.round((refundedByOrder.get(t.orderId) ?? 0) * 100) / 100;
+    const orderTotal = Number(order?.totalInr ?? 0);
+    const msgs = msgsByTicket.get(t.id) ?? [];
+    return {
+      id: t.id,
+      orderId: t.orderId,
+      restaurantName: order?.restaurantName ?? "Restaurant",
+      orderTotalInr: orderTotal,
+      alreadyRefundedInr: alreadyRefunded,
+      remainingRefundableInr: Math.max(0, Math.round((orderTotal - alreadyRefunded) * 100) / 100),
+      issueType: t.issueType as IssueType,
+      severity: t.severity,
+      description: t.description,
+      affectedDishIds: t.affectedDishIds,
+      evidencePhotos: t.evidencePhotos ?? [],
+      requestedRefundInr: t.requestedRefundInr,
+      reviewNote: t.reviewNote,
+      status: t.status,
+      resolution: t.resolution,
+      refundInr: t.refundInr,
+      createdAt: t.createdAt.toISOString(),
+      resolvedAt: t.resolvedAt ? t.resolvedAt.toISOString() : null,
+      messages: msgs.map((m) => ({
+        id: m.id,
+        senderRole: m.senderRole,
+        senderName: m.senderName,
+        body: m.body,
+        photos: m.photos ?? [],
+        createdAt: m.createdAt.toISOString(),
+      })),
+    };
+  });
 }
 
 export async function getSupportTicket(userId: string, ticketId: string) {
