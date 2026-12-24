@@ -701,6 +701,54 @@ export async function runGenieTurn(input: GenieChatInput): Promise<GenieChatOutp
       };
     }
 
+    // ── Deterministic Express Preview Fast-Path ─────────────────────────────
+    // When the user explicitly taps "Preview & Checkout in Genie" or asks to
+    // preview/checkout their existing cart, call MCP `preview_order` directly
+    // instead of letting the LLM stop after `view_cart`!
+    const isExplicitPreviewRequest =
+      /^(please\s+)?(preview(\s+(my|the|this))?\s+(order|cart|bag)|checkout(\s+(now|please|my\s+(cart|bag|order)))?|proceed\s+to\s+checkout|show(\s+me)?\s+(the\s+)?(order\s+)?preview|ready\s+to\s+(order|checkout))[\s.!]*$/i.test(
+        userMessage.trim()
+      );
+    if (isExplicitPreviewRequest) {
+      const pv = await callMcpTool("preview_order", {});
+      if (!pv.isError) {
+        const d = pv.data;
+        const hvNote = d.requiresHighValueConfirm
+          ? `\n\n⚠ **High-Value Safety Check:** Total **₹${d.totalInr}** exceeds **₹2,000**. Please tap **Confirm High-Value Order** or explicitly confirm the amount.`
+          : "";
+        const pvReply = `Here's your order preview from **${d.restaurantName ?? "your restaurant"}** for **₹${d.totalInr}** (ETA **~${d.etaMin} minutes**, confirmation ID \`${d.confirmationId}\`).${hvNote}\n\nShall I confirm and place this order? (yes/no)`;
+        onEvent?.({ type: "token", data: { text: pvReply } });
+        return {
+          reply: pvReply,
+          toolTraces,
+          cards,
+          nextPendingConfirmationId,
+          nextPendingRequiresHighValue,
+          nextPendingTotalInr,
+          providerUsed: "deterministic-preview",
+          usage: { inputTokens: 0, outputTokens: 0, estimatedCostUsd: 0 },
+          askedClarifyingQuestion: true,
+          blockedAttemptCount,
+          injectionStrippedCount,
+        };
+      }
+      const errReply = `Couldn't prepare preview: ${String(pv.data.message ?? pv.data.code ?? "Cart is empty.")}`;
+      onEvent?.({ type: "token", data: { text: errReply } });
+      return {
+        reply: errReply,
+        toolTraces,
+        cards,
+        nextPendingConfirmationId: null,
+        nextPendingRequiresHighValue: false,
+        nextPendingTotalInr: null,
+        providerUsed: "deterministic-preview",
+        usage: { inputTokens: 0, outputTokens: 0, estimatedCostUsd: 0 },
+        askedClarifyingQuestion: false,
+        blockedAttemptCount,
+        injectionStrippedCount,
+      };
+    }
+
     const provider = detectLlmProvider();
     const prefMemory = await getUserPreferenceMemory(user);
     const systemPrompt = buildSystemPrompt(user, prefMemory.suggestionText, {
