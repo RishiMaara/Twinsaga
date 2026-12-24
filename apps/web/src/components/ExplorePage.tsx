@@ -1,9 +1,69 @@
-import React, { useEffect, useMemo, useState } from "react";
-import { ArrowLeft, Clock, Flame, Lock, Plus, Search, ShieldCheck, Star } from "lucide-react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
+import { ArrowLeft, ArrowUpDown, Check, ChevronDown, Clock, Flame, IndianRupee, Lock, Plus, Search, ShieldCheck, Sparkles, Star } from "lucide-react";
 import { api } from "../api";
+import { FoodImage, getDishImageUrl, getDishVariantInfo, getRestaurantImageUrl } from "../lib/foodImages";
+import { GenieMascot, pickVariedLine, triggerGenieReaction } from "./GenieMascot";
 import type { CartState, UserProfile } from "../types";
 
-const CUISINES = ["All", "Andhra", "Biryani", "South Indian", "North Indian", "Jain", "Indo-Chinese", "Street Food", "Coastal", "Pizza"];
+const SORT_OPTIONS: Array<{
+  id: "relevance" | "eta" | "rating" | "price";
+  label: string;
+  desc: string;
+  icon: React.ComponentType<{ className?: string }>;
+  mood: "greeting" | "delivery" | "celebrate" | "money";
+  lines: string[];
+}> = [
+  {
+    id: "relevance",
+    label: "Best Match",
+    desc: "Tailored to your tastes",
+    icon: Sparkles,
+    mood: "greeting",
+    lines: ["Sorted by best match for you!", "Showing your top tailored picks!", "Magic relevance sort ON!"],
+  },
+  {
+    id: "eta",
+    label: "Fastest ETA",
+    desc: "Arrives soonest",
+    icon: Clock,
+    mood: "delivery",
+    lines: ["Zoom! Fastest kitchens up top!", "Hungry now? Quickest delivery first!", "Speed mode engaged!"],
+  },
+  {
+    id: "rating",
+    label: "Top Rated",
+    desc: "Crowd favorites first",
+    icon: Star,
+    mood: "celebrate",
+    lines: ["Only the tastiest legends first!", "Highest-rated stars coming right up!", "Top-rated kitchens front and center!"],
+  },
+  {
+    id: "price",
+    label: "Lowest Price",
+    desc: "Best wallet deals",
+    icon: IndianRupee,
+    mood: "money",
+    lines: ["Wallet-happy deals right up top!", "Smart saver mode: cheapest first!", "Maximum yum, minimum rupees!"],
+  },
+];
+
+const ADD_LINES = [
+  (d: string) => `Ooh, great taste! Tossed ${d} into your bag!`,
+  (d: string) => `Chef's kiss! ${d} is locked and safe in your bag.`,
+  (d: string) => `Yum! ${d} just jumped into your bag!`,
+  (d: string) => `Banger pick — ${d} added! Need something spicy with it?`,
+  (d: string) => `Added ${d}! My mouth is already watering.`,
+  (d: string) => `Boom! ${d} is safely in your bag!`,
+];
+
+const BLOCK_LINES = [
+  (d: string) => `Whoa! Stopped ${d} at the door to keep you safe!`,
+  (d: string) => `Not today! ${d} breaks your safety rules — blocked!`,
+  (d: string) => `Shields up! Kept ${d} out of your bag.`,
+  (d: string) => `Saved you a tummy ache — ${d} was blocked automatically!`,
+];
+
+const CUISINES = ["All", "South Indian", "North Indian", "Biryani", "Chinese", "Street Food", "Healthy", "Desserts", "Seafood"];
 
 interface RestCard {
   id: string;
@@ -54,7 +114,14 @@ const menuDishesCache = new Map<string, MenuDish[]>();
 const menuInflight = new Map<string, Promise<MenuDish[]>>();
 
 export function getExploreProfileKey(user: UserProfile): string {
-  return `${user.city}|${user.diet}|${[...user.allergens].sort().join(",")}`;
+  return `${user.id}|${user.city}|${user.diet}|${[...user.allergens].sort().join(",")}`;
+}
+
+export function clearExploreCache(): void {
+  restListCache.clear();
+  restListInflight.clear();
+  menuDishesCache.clear();
+  menuInflight.clear();
 }
 
 export function getCachedExploreRestaurants(user: UserProfile): RestCard[] {
@@ -81,12 +148,23 @@ export const ExplorePage: React.FC<{
   initialRestaurantId?: string | null;
   onInitialRestaurantHandled?: () => void;
 }> = ({ user, onCartChanged, initialRestaurantId, onInitialRestaurantHandled }) => {
-  const profileKey = `${user.city}|${user.diet}|${[...user.allergens].sort().join(",")}`;
+  const profileKey = getExploreProfileKey(user);
   const [query, setQuery] = useState("");
   const [cuisine, setCuisine] = useState("All");
   const [under300, setUnder300] = useState(false);
   const [spicyOnly, setSpicyOnly] = useState(false);
   const [sortBy, setSortBy] = useState<"relevance" | "eta" | "rating" | "price">("relevance");
+  const [sortOpen, setSortOpen] = useState(false);
+  const sortRef = useRef<HTMLDivElement | null>(null);
+  const [burstDishId, setBurstDishId] = useState<string | null>(null);
+
+  useEffect(() => {
+    const onDocClick = (e: MouseEvent) => {
+      if (sortRef.current && !sortRef.current.contains(e.target as Node)) setSortOpen(false);
+    };
+    document.addEventListener("mousedown", onDocClick);
+    return () => document.removeEventListener("mousedown", onDocClick);
+  }, []);
   const listCacheKey = `${profileKey}|spicy=${spicyOnly ? 1 : 0}`;
   const [baseRestaurants, setBaseRestaurants] = useState<RestCard[]>(
     () => restListCache.get(listCacheKey) ?? []
@@ -255,15 +333,32 @@ export const ExplorePage: React.FC<{
     try {
       const cart = await api.addToCart(dish.id, 1, false);
       onCartChanged(cart);
-      showToast(`Added ${dish.name} to cart`);
+      const line = pickVariedLine("explore_add", ADD_LINES.map((fn) => fn(dish.name)));
+      showToast(line);
+      setBurstDishId(dish.id);
+      setTimeout(() => setBurstDishId((cur) => (cur === dish.id ? null : cur)), 900);
+      triggerGenieReaction(line, "delicious");
     } catch (e) {
       const msg = e instanceof Error ? e.message : "Could not add dish";
-      if (msg.includes("replaceCart")) {
-        const cart = await api.addToCart(dish.id, 1, true);
-        onCartChanged(cart);
-        showToast(`Switched cart & added ${dish.name}`);
+      if (/different restaurant|replaceCart/i.test(msg)) {
+        const ok = window.confirm(
+          `Your bag has items from another restaurant. Replace your bag with ${dish.name}?`
+        );
+        if (ok) {
+          const cart = await api.addToCart(dish.id, 1, true);
+          onCartChanged(cart);
+          const sw = pickVariedLine("explore_switch", [
+            `Fresh start! Switched bag & added ${dish.name}!`,
+            `New kitchen, new feast — ${dish.name} is in!`,
+            `Bag swapped cleanly! ${dish.name} added!`,
+          ]);
+          showToast(sw);
+          triggerGenieReaction(sw, "cooking");
+        }
       } else {
-        showToast(msg, "err");
+        const blk = pickVariedLine("explore_block", BLOCK_LINES.map((fn) => fn(dish.name)));
+        showToast(`${blk} (${msg})`, "err");
+        triggerGenieReaction(blk, "alarm");
       }
     }
   };
@@ -292,21 +387,31 @@ export const ExplorePage: React.FC<{
             </label>
           </div>
 
-          <div className="rounded-2xl border border-stone-200/80 bg-white p-5 shadow-sm">
-            <div className="flex flex-wrap items-start justify-between gap-3">
-              <div>
-                <h1 className="text-xl font-extrabold text-stone-900">{selectedRest.name}</h1>
-                <p className="mt-0.5 text-xs text-stone-500">
-                  {selectedRest.cuisineTags.join(" • ")} — {selectedRest.area}, {selectedRest.city}
-                </p>
-                <p className="mt-2 max-w-2xl text-xs leading-relaxed text-stone-600">
-                  {selectedRest.description}
-                </p>
-              </div>
-              <div className="flex flex-col items-end gap-1.5">
-                <span className="inline-flex items-center gap-1 rounded-full bg-emerald-100 px-2.5 py-0.5 text-xs font-bold text-emerald-800">
-                  <Star className="h-3 w-3 fill-emerald-700" /> {selectedRest.rating}
+          <div className="overflow-hidden rounded-2xl border border-stone-200/80 bg-white shadow-sm">
+            <div className="relative h-40 w-full overflow-hidden">
+              <FoodImage
+                src={getRestaurantImageUrl(selectedRest.name, selectedRest.cuisineTags)}
+                alt={selectedRest.name}
+                className="h-full w-full"
+              />
+              <div className="absolute inset-0 bg-gradient-to-t from-black/75 via-black/25 to-transparent" />
+              <div className="absolute inset-x-5 bottom-4 flex flex-wrap items-end justify-between gap-2 text-white">
+                <div>
+                  <h1 className="text-xl font-extrabold">{selectedRest.name}</h1>
+                  <p className="text-xs text-stone-200">
+                    {selectedRest.cuisineTags.join(" • ")} — {selectedRest.area}, {selectedRest.city}
+                  </p>
+                </div>
+                <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500 px-2.5 py-0.5 text-xs font-bold text-white shadow">
+                  <Star className="h-3 w-3 fill-white" /> {selectedRest.rating}
                 </span>
+              </div>
+            </div>
+            <div className="flex flex-wrap items-center justify-between gap-3 p-4">
+              <p className="max-w-2xl text-xs leading-relaxed text-stone-600">
+                {selectedRest.description}
+              </p>
+              <div className="flex flex-col items-end gap-1.5">
                 <span className="text-[11px] font-medium text-stone-500">
                   {selectedRest.etaMin} min ({selectedRest.prepTimeMin}m prep + {selectedRest.travelTimeMin}m • {selectedRest.distanceKm} km)
                 </span>
@@ -321,14 +426,14 @@ export const ExplorePage: React.FC<{
 
           {toast && (
             <div
-              className={`rounded-xl border px-4 py-2.5 text-xs font-semibold ${
+              className={`flex items-center gap-3 rounded-2xl border px-4 py-2 text-xs font-semibold shadow-sm ${
                 toast.kind === "err"
                   ? "border-red-200 bg-red-50 text-red-700"
                   : "border-emerald-200 bg-emerald-50 text-emerald-800"
               }`}
             >
-              {toast.kind === "err" ? "🛡 " : "✓ "}
-              {toast.msg}
+              <GenieMascot mood={toast.kind === "err" ? "alarm" : "delicious"} size={38} />
+              <span>{toast.msg}</span>
             </div>
           )}
 
@@ -336,46 +441,73 @@ export const ExplorePage: React.FC<{
             <div className="py-12 text-center text-sm text-stone-400">Loading menu & running safety checks...</div>
           ) : (
             <div className="grid gap-3 sm:grid-cols-2">
-              {visible.map((d) => (
+              {visible.map((d) => {
+                const variant = getDishVariantInfo(d.name);
+                return (
                 <div
                   key={d.id}
-                  className={`flex flex-col justify-between rounded-2xl border p-4 transition ${
+                  className={`dish-magic-card group/dish relative flex flex-col justify-between overflow-hidden rounded-2xl border p-3.5 transition-all duration-200 ${
                     d.safeForUser
-                      ? "border-stone-200/80 bg-white hover:border-orange-200 hover:shadow-sm"
-                      : "border-red-100 bg-red-50/40"
+                      ? variant.kind === "special"
+                        ? "border-amber-300/80 bg-white hover:-translate-y-0.5 hover:border-amber-400 hover:shadow-lg hover:shadow-amber-500/10"
+                        : "border-stone-200/80 bg-white hover:-translate-y-0.5 hover:border-orange-300 hover:shadow-md"
+                      : "border-red-200/70 bg-red-50/40"
                   }`}
                 >
-                  <div>
-                    <div className="flex items-start justify-between gap-2">
-                      <div className="flex items-center gap-1.5">
+                  {/* Special sheen sweep across dish card on hover */}
+                  {d.safeForUser && <span className="dish-sheen pointer-events-none" />}
+                  <div className="relative z-10 flex items-start gap-3">
+                    <div className={`relative h-20 w-20 shrink-0 overflow-hidden rounded-xl ${variant.frameClass}`}>
+                      <FoodImage
+                        src={getDishImageUrl(d.name, d.category)}
+                        alt={d.name}
+                        className={`h-full w-full transition-transform duration-300 group-hover/dish:scale-110 ${variant.imgClass}`}
+                      />
+                      {variant.label && (
                         <span
-                          className={`h-2.5 w-2.5 rounded-sm border flex items-center justify-center ${
-                            d.diet === "veg"
-                              ? "border-emerald-600"
-                              : d.diet === "eggetarian"
-                                ? "border-amber-500"
-                                : "border-red-600"
-                          }`}
+                          className={`absolute bottom-1 left-1 rounded-md px-1.5 py-0.5 text-[8.5px] font-black leading-none tracking-wide ${variant.badgeClass}`}
                         >
-                          <span
-                            className={`h-1.5 w-1.5 rounded-full ${
-                              d.diet === "veg"
-                                ? "bg-emerald-600"
-                                : d.diet === "eggetarian"
-                                  ? "bg-amber-500"
-                                  : "bg-red-600"
-                            }`}
-                          />
+                          {variant.label}
                         </span>
-                        <h3 className="text-sm font-bold text-stone-900">{d.name}</h3>
-                      </div>
-                      <span className="shrink-0 text-sm font-extrabold text-stone-900">
-                        ₹{d.priceInr}
-                      </span>
+                      )}
+                      {d.safeForUser && (
+                        <span className="pointer-events-none absolute right-1 top-1 rounded-full bg-stone-900/80 px-1.5 py-0.5 text-[8.5px] font-black leading-none text-white opacity-0 shadow-sm backdrop-blur transition-all duration-200 group-hover/dish:opacity-100">
+                          {d.spiceLevel >= 4 ? "🔥 Hot" : "♥ Yum"}
+                        </span>
+                      )}
                     </div>
-                    <p className="mt-1.5 line-clamp-2 text-[11.5px] leading-relaxed text-stone-500">
-                      {d.description}
-                    </p>
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="flex items-center gap-1.5 min-w-0">
+                          <span
+                            className={`h-2.5 w-2.5 shrink-0 rounded-sm border flex items-center justify-center ${
+                              d.diet === "veg"
+                                ? "border-emerald-600"
+                                : d.diet === "eggetarian"
+                                  ? "border-amber-500"
+                                  : "border-red-600"
+                            }`}
+                          >
+                            <span
+                              className={`h-1.5 w-1.5 rounded-full ${
+                                d.diet === "veg"
+                                  ? "bg-emerald-600"
+                                  : d.diet === "eggetarian"
+                                    ? "bg-amber-500"
+                                    : "bg-red-600"
+                              }`}
+                            />
+                          </span>
+                          <h3 className="truncate text-sm font-bold text-stone-900">{d.name}</h3>
+                        </div>
+                        <span className="shrink-0 text-sm font-extrabold text-stone-900">
+                          ₹{d.priceInr}
+                        </span>
+                      </div>
+                      <p className="mt-1 line-clamp-2 text-[11px] leading-relaxed text-stone-500">
+                        {d.description}
+                      </p>
+                    </div>
                   </div>
 
                   <div className="mt-3 flex items-center justify-between gap-2">
@@ -387,7 +519,7 @@ export const ExplorePage: React.FC<{
                       )}
                       {d.spiceLevel >= 2 && (
                         <span className="inline-flex items-center gap-0.5 rounded-full bg-orange-100 px-2 py-0.5 font-bold text-orange-700">
-                          <Flame className="h-2.5 w-2.5" /> {d.spiceLevel === 3 ? "Fiery" : "Spicy"}
+                          <Flame className="h-2.5 w-2.5" /> {d.spiceLevel >= 4 ? "Fiery" : "Spicy"} ({d.spiceLevel}/5)
                         </span>
                       )}
                       {d.safeForUser ? (
@@ -401,20 +533,29 @@ export const ExplorePage: React.FC<{
                       )}
                     </div>
 
-                    <button
-                      onClick={() => void handleAdd(d)}
-                      className={`inline-flex items-center gap-1 rounded-xl px-3 py-1.5 text-xs font-bold transition ${
-                        d.safeForUser
-                          ? "bg-orange-600 text-white hover:bg-orange-700"
-                          : "border border-red-200 bg-white text-red-700 hover:bg-red-50"
-                      }`}
-                    >
-                      <Plus className="h-3.5 w-3.5" />
-                      {d.safeForUser ? "Add" : "Test Block"}
-                    </button>
+                    <div className="relative shrink-0">
+                      {burstDishId === d.id && (
+                        <div className="animate-add-burst pointer-events-none absolute -top-3 left-1/2 z-20 flex items-center gap-1 whitespace-nowrap rounded-full border border-orange-300 bg-white px-2 py-0.5 text-[10px] font-extrabold text-orange-700 shadow-lg">
+                          <GenieMascot mood="delicious" size={22} />
+                          +1 Yum!
+                        </div>
+                      )}
+                      <button
+                        onClick={() => void handleAdd(d)}
+                        className={`inline-flex items-center gap-1 rounded-xl px-3 py-1.5 text-xs font-bold transition active:scale-95 ${
+                          d.safeForUser
+                            ? "bg-orange-600 text-white hover:bg-orange-700"
+                            : "border border-red-200 bg-white text-red-700 hover:bg-red-50"
+                        }`}
+                      >
+                        <Plus className="h-3.5 w-3.5" />
+                        {d.safeForUser ? "Add" : "Test Block"}
+                      </button>
+                    </div>
                   </div>
                 </div>
-              ))}
+                );
+              })}
             </div>
           )}
         </div>
@@ -425,26 +566,99 @@ export const ExplorePage: React.FC<{
   return (
     <div className="flex-1 overflow-y-auto px-4 py-6 md:px-8">
       <div className="mx-auto max-w-5xl space-y-5">
-        <div className="flex flex-wrap items-end justify-between gap-4">
-          <div>
-            <h1 className="text-2xl font-extrabold tracking-tight text-stone-900">
-              Explore {user.city}
-            </h1>
-            <p className="text-sm text-stone-500">
-              Filtered live for your <strong className="uppercase">{user.diet}</strong> profile
-              {user.allergens.length ? ` • No ${user.allergens.join(", ")}` : ""}
-            </p>
+        <div className="flex flex-wrap items-center justify-between gap-4">
+          <div className="flex items-center gap-3.5">
+            <GenieMascot
+              mood={
+                query.trim()
+                  ? "detective"
+                  : spicyOnly
+                    ? "spicy"
+                    : under300
+                      ? "money"
+                      : cuisine === "Desserts"
+                        ? "delicious"
+                        : "greeting"
+              }
+              size={56}
+              showBadge
+            />
+            <div>
+              <h1 className="text-2xl font-extrabold tracking-tight text-stone-900">
+                Explore {user.city}
+              </h1>
+              <p className="text-sm text-stone-500">
+                Filtered live for your <strong className="uppercase">{user.diet}</strong> profile
+                {user.allergens.length ? ` • No ${user.allergens.join(", ")}` : ""}
+              </p>
+            </div>
           </div>
-          <select
-            value={sortBy}
-            onChange={(e) => setSortBy(e.target.value as typeof sortBy)}
-            className="rounded-xl border border-stone-200 bg-white px-3 py-2 text-xs font-semibold text-stone-700 outline-none"
-          >
-            <option value="relevance">Sort: Relevance</option>
-            <option value="eta">Sort: Fastest ETA</option>
-            <option value="rating">Sort: Top Rated</option>
-            <option value="price">Sort: Lowest Price</option>
-          </select>
+
+          {/* Custom Interactive Sort Dropdown */}
+          <div ref={sortRef} className="relative">
+            {(() => {
+              const activeSort = SORT_OPTIONS.find((s) => s.id === sortBy) ?? SORT_OPTIONS[0];
+              const ActiveIcon = activeSort.icon;
+              return (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => setSortOpen((v) => !v)}
+                    className={`inline-flex items-center gap-2 rounded-2xl border px-3.5 py-2 text-xs font-bold shadow-sm transition ${
+                      sortOpen
+                        ? "border-orange-400 bg-orange-50 text-orange-800"
+                        : "border-stone-200 bg-white text-stone-700 hover:border-orange-300 hover:bg-stone-50"
+                    }`}
+                  >
+                    <ArrowUpDown className="h-3.5 w-3.5 text-orange-500" />
+                    <ActiveIcon className="h-3.5 w-3.5" />
+                    <span>{activeSort.label}</span>
+                    <ChevronDown className={`h-3.5 w-3.5 transition-transform ${sortOpen ? "rotate-180" : ""}`} />
+                  </button>
+
+                  {sortOpen && (
+                    <div className="animate-group-pop absolute right-0 z-30 mt-2 w-56 overflow-hidden rounded-2xl border border-stone-200 bg-white p-1.5 shadow-xl shadow-stone-900/15">
+                      {SORT_OPTIONS.map((opt) => {
+                        const OptIcon = opt.icon;
+                        const selected = opt.id === sortBy;
+                        return (
+                          <button
+                            key={opt.id}
+                            type="button"
+                            onClick={() => {
+                              setSortBy(opt.id);
+                              setSortOpen(false);
+                              triggerGenieReaction(pickVariedLine(`sort_${opt.id}`, opt.lines), opt.mood);
+                            }}
+                            className={`flex w-full items-center justify-between gap-2 rounded-xl px-3 py-2 text-left transition ${
+                              selected
+                                ? "bg-orange-50 text-orange-800"
+                                : "text-stone-700 hover:bg-stone-50"
+                            }`}
+                          >
+                            <div className="flex items-center gap-2.5">
+                              <span
+                                className={`flex h-7 w-7 items-center justify-center rounded-lg ${
+                                  selected ? "bg-orange-500 text-white" : "bg-stone-100 text-stone-500"
+                                }`}
+                              >
+                                <OptIcon className="h-3.5 w-3.5" />
+                              </span>
+                              <div>
+                                <div className="text-xs font-extrabold">{opt.label}</div>
+                                <div className="text-[10px] text-stone-500">{opt.desc}</div>
+                              </div>
+                            </div>
+                            {selected && <Check className="h-4 w-4 text-orange-600" />}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+                </>
+              );
+            })()}
+          </div>
         </div>
 
         {/* Search & Quick Filter Bar */}
@@ -507,37 +721,43 @@ export const ExplorePage: React.FC<{
                 key={r.id}
                 onMouseEnter={() => prefetchMenu(r.id)}
                 onClick={() => void openMenu(r)}
-                className="group flex flex-col justify-between rounded-2xl border border-stone-200/80 bg-white p-4 text-left shadow-sm transition hover:-translate-y-0.5 hover:border-orange-300 hover:shadow-md"
+                className="group flex flex-col justify-between overflow-hidden rounded-2xl border border-stone-200/80 bg-white text-left shadow-sm transition hover:-translate-y-0.5 hover:border-orange-300 hover:shadow-md"
               >
-                <div>
-                  <div className="flex items-start justify-between gap-2">
-                    <h3 className="text-[15px] font-extrabold text-stone-900 group-hover:text-orange-700 transition">
-                      {r.name}
-                    </h3>
-                    <span className="inline-flex shrink-0 items-center gap-0.5 rounded-lg bg-emerald-100 px-2 py-0.5 text-[11px] font-bold text-emerald-800">
-                      <Star className="h-3 w-3 fill-emerald-700" /> {r.rating}
+                <div className="relative h-32 w-full overflow-hidden">
+                  <FoodImage
+                    src={getRestaurantImageUrl(r.name, r.cuisineTags, r.id)}
+                    alt={r.name}
+                    className="h-full w-full transition-transform duration-300 group-hover:scale-105"
+                  />
+                  <div className="absolute inset-0 bg-gradient-to-t from-black/55 via-transparent to-transparent" />
+                  <span className="absolute right-2.5 top-2.5 inline-flex items-center gap-0.5 rounded-lg bg-emerald-600/95 px-2 py-0.5 text-[11px] font-bold text-white shadow">
+                    <Star className="h-3 w-3 fill-white" /> {r.rating}
+                  </span>
+                  <span className="absolute bottom-2 left-2.5 rounded-full bg-black/55 px-2.5 py-0.5 text-[10px] font-bold text-white backdrop-blur">
+                    {r.etaMin} min • From ₹{r.minPriceInr}
+                  </span>
+                </div>
+                <div className="p-3.5">
+                  <h3 className="truncate text-[15px] font-extrabold text-stone-900 group-hover:text-orange-700 transition">
+                    {r.name}
+                  </h3>
+                  <div className="mt-0.5 text-xs text-stone-500">
+                    {r.cuisineTags.slice(0, 3).join(" • ")} • {r.area}
+                  </div>
+                  <div className="mt-2.5 flex flex-wrap items-center justify-between gap-1.5 border-t border-stone-100 pt-2.5 text-[11px]">
+                    <span className="inline-flex items-center gap-1 font-semibold text-stone-600">
+                      <Clock className="h-3.5 w-3.5 text-orange-500" /> Delivery ₹{r.deliveryFeeInr}
+                    </span>
+                    <span className="rounded-full bg-emerald-50 px-2 py-0.5 font-semibold text-emerald-700">
+                      {r.safeMatchingDishCount} safe
                     </span>
                   </div>
-                  <div className="mt-1 text-xs text-stone-500">
-                    {r.cuisineTags.slice(0, 3).join(" • ")}
-                  </div>
-                  <div className="mt-1 text-[11px] text-stone-400">{r.area}</div>
+                  {r.securityFlags.length > 0 && (
+                    <div className="mt-2 inline-flex w-fit items-center gap-1 rounded-full bg-indigo-50 px-2 py-0.5 text-[10px] font-bold text-indigo-700">
+                      🛡 Injection neutralized
+                    </div>
+                  )}
                 </div>
-
-                <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-stone-100 pt-3 text-[11px]">
-                  <span className="inline-flex items-center gap-1 font-bold text-stone-700">
-                    <Clock className="h-3.5 w-3.5 text-orange-500" /> {r.etaMin} min
-                  </span>
-                  <span className="text-stone-500">From ₹{r.minPriceInr}</span>
-                  <span className="rounded-full bg-emerald-50 px-2 py-0.5 font-semibold text-emerald-700">
-                    {r.safeMatchingDishCount} safe
-                  </span>
-                </div>
-                {r.securityFlags.length > 0 && (
-                  <div className="mt-2 inline-flex w-fit items-center gap-1 rounded-full bg-indigo-50 px-2 py-0.5 text-[10px] font-bold text-indigo-700">
-                    🛡 Injection neutralized
-                  </div>
-                )}
               </button>
             ))}
           </div>

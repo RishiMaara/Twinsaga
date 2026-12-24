@@ -97,6 +97,7 @@ export interface ChatMessage {
   cards: Array<Record<string, unknown>>;
   createdAt?: string;
   streaming?: boolean;
+  activeTools?: string[];
 }
 
 export interface OrderSummary {

@@ -3,6 +3,7 @@ import { CheckCircle2, Clock, FastForward, KeyRound, LifeBuoy, MapPin, Package, 
 import { api, getStoredToken } from "../api";
 import type { OrderSummary } from "../types";
 import { ReportIssueModal } from "./ReportIssueModal";
+import { GenieMascot, moodForOrderStatus } from "./GenieMascot";
 
 const STEPS = [
   { key: "PLACED", label: "Placed", icon: Package },
@@ -28,15 +29,56 @@ export const OrderTrackerCard: React.FC<{
       return;
     }
 
+    let cancelled = false;
+    let pollTimer: ReturnType<typeof setInterval> | null = null;
+    const stopPolling = () => {
+      if (pollTimer) {
+        clearInterval(pollTimer);
+        pollTimer = null;
+      }
+    };
+    const startFallbackPolling = () => {
+      if (pollTimer || cancelled) return;
+      pollTimer = setInterval(() => {
+        void api
+          .getOrder(order.orderId)
+          .then((fresh) => {
+            if (cancelled) return;
+            setOrder(fresh);
+            onUpdated?.(fresh);
+            if (fresh.status === "DELIVERED" || fresh.status === "CANCELLED") {
+              stopPolling();
+              setLive(false);
+              es.close();
+            }
+          })
+          .catch(() => {
+            // Keep retrying gently while tab stays open
+          });
+      }, 8000);
+    };
+
     const es = new EventSource(
       `/api/orders/${encodeURIComponent(order.orderId)}/stream?token=${encodeURIComponent(token)}`
     );
 
+    es.onopen = () => {
+      if (cancelled) return;
+      setLive(true);
+      stopPolling();
+    };
+
     es.addEventListener("snapshot", (e) => {
       try {
         const snap = JSON.parse((e as MessageEvent).data) as OrderSummary;
+        setLive(true);
+        stopPolling();
         setOrder(snap);
         onUpdated?.(snap);
+        if (snap.status === "DELIVERED" || snap.status === "CANCELLED") {
+          setLive(false);
+          es.close();
+        }
       } catch {
         // ignore
       }
@@ -50,6 +92,8 @@ export const OrderTrackerCard: React.FC<{
           timestamp: string;
           etaMinRemaining?: number;
         };
+        setLive(true);
+        stopPolling();
         setOrder((prev) => {
           const next: OrderSummary = {
             ...prev,
@@ -66,6 +110,7 @@ export const OrderTrackerCard: React.FC<{
         });
         if (ev.status === "DELIVERED" || ev.status === "CANCELLED") {
           setLive(false);
+          stopPolling();
           es.close();
         }
       } catch {
@@ -73,8 +118,16 @@ export const OrderTrackerCard: React.FC<{
       }
     });
 
-    es.onerror = () => setLive(false);
-    return () => es.close();
+    es.onerror = () => {
+      setLive(false);
+      // Graceful fallback for serverless hosts (e.g. Vercel) that close idle SSE streams
+      startFallbackPolling();
+    };
+    return () => {
+      cancelled = true;
+      stopPolling();
+      es.close();
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [order.orderId]);
 
@@ -128,11 +181,14 @@ export const OrderTrackerCard: React.FC<{
       </div>
 
       <div className="p-4">
-        <div className="mb-3 flex items-start justify-between gap-2">
-          <div>
-            <div className="text-[15px] font-bold text-[#1C1917]">{order.restaurantName}</div>
-            <div className="text-xs text-stone-500">
-              ₹{order.totalInr} • {order.items?.length ?? 1} item{(order.items?.length ?? 1) === 1 ? "" : "s"}
+        <div className="mb-3 flex items-center justify-between gap-2">
+          <div className="flex items-center gap-3 min-w-0">
+            <GenieMascot mood={moodForOrderStatus(order.status)} size={46} />
+            <div className="min-w-0">
+              <div className="truncate text-[15px] font-bold text-[#1C1917]">{order.restaurantName}</div>
+              <div className="text-xs text-stone-500">
+                ₹{order.totalInr} • {order.items?.length ?? 1} item{(order.items?.length ?? 1) === 1 ? "" : "s"}
+              </div>
             </div>
           </div>
           {!isCancelled && !isDelivered && (
@@ -206,7 +262,7 @@ export const OrderTrackerCard: React.FC<{
 
         {order.isOverdue && !isCancelled && !isDelivered && (
           <div className="mt-2 rounded-xl border border-amber-200 bg-amber-50 px-3 py-1.5 text-[11px] font-semibold text-amber-900">
-            Running late past promised ETA — report delay below for an instant ₹50 wallet credit.
+            Running late past promised ETA — report delay below for priority specialist review.
           </div>
         )}
 

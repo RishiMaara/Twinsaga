@@ -3,6 +3,7 @@ import { AlertCircle, Camera, CheckCircle2, LifeBuoy, MessageSquare, Send, Shiel
 import { api, getStoredToken } from "../api";
 import type { OrderSummary } from "../types";
 import { readFilesAsDataUrls, ReportIssueModal } from "./ReportIssueModal";
+import { GenieMascot } from "./GenieMascot";
 
 type Ticket = Awaited<ReturnType<typeof api.getSupportTickets>>["tickets"][number];
 
@@ -41,6 +42,11 @@ const walletCacheByToken = new Map<
   }
 >();
 const ticketsCacheByToken = new Map<string, Ticket[]>();
+
+export function clearSupportCache(): void {
+  walletCacheByToken.clear();
+  ticketsCacheByToken.clear();
+}
 
 export const SupportPage: React.FC<{ orders: OrderSummary[] }> = ({ orders }) => {
   const tokenKey = getStoredToken() ?? "anon";
@@ -105,7 +111,7 @@ export const SupportPage: React.FC<{ orders: OrderSummary[] }> = ({ orders }) =>
     // Optimistic instant message bubble (0ms!)
     const optimisticMsg: Ticket["messages"][number] = {
       id: `tmp_${Date.now()}`,
-      senderRole: "CUSTOMER",
+      senderRole: "USER",
       senderName: "You",
       body,
       photos: attached,
@@ -185,18 +191,25 @@ export const SupportPage: React.FC<{ orders: OrderSummary[] }> = ({ orders }) =>
   return (
     <div className="flex-1 overflow-y-auto px-4 py-6 md:px-8">
       <div className="mx-auto max-w-5xl space-y-6">
-        <div className="flex flex-wrap items-end justify-between gap-3">
-          <div>
-            <div className="mb-1 inline-flex items-center gap-1.5 rounded-full bg-emerald-100 px-2.5 py-0.5 text-[11px] font-bold uppercase tracking-wide text-emerald-800">
-              <LifeBuoy className="h-3 w-3" />
-              Verified Resolution &amp; Wallet
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-3.5">
+            <GenieMascot
+              mood={activeTicket?.status === "UNDER_REVIEW" ? "detective" : "support"}
+              size={58}
+              showBadge
+            />
+            <div>
+              <div className="mb-1 inline-flex items-center gap-1.5 rounded-full bg-emerald-100 px-2.5 py-0.5 text-[11px] font-bold uppercase tracking-wide text-emerald-800">
+                <LifeBuoy className="h-3 w-3" />
+                Verified Resolution &amp; Wallet
+              </div>
+              <h1 className="text-2xl font-extrabold tracking-tight text-stone-900">
+                Help, Claims &amp; Wallet
+              </h1>
+              <p className="text-sm text-stone-500">
+                1 ticket per order • Photo evidence review • Capped atomic wallet refunds.
+              </p>
             </div>
-            <h1 className="text-2xl font-extrabold tracking-tight text-stone-900">
-              Help, Claims &amp; Wallet
-            </h1>
-            <p className="text-sm text-stone-500">
-              1 ticket per order • Photo evidence review • Capped atomic wallet refunds.
-            </p>
           </div>
           {toast && (
             <div className="rounded-full border border-emerald-200 bg-emerald-50 px-3.5 py-1.5 text-xs font-bold text-emerald-800 shadow-sm">

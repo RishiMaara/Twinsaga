@@ -191,6 +191,15 @@ export const api = {
         uptimeSec: number;
         llmActive: boolean;
         activeModel: string;
+        geminiKeyCount?: number;
+        geminiKeyPool?: Array<{
+          id: string;
+          masked: string;
+          status: "healthy" | "cooldown";
+          cooldownRemainingSec: number;
+          totalSuccesses: number;
+          totalFailures: number;
+        }>;
         fallbackChain: string[];
         highValueThresholdInr: number;
         confirmationTtlMinutes: number;
@@ -347,6 +356,14 @@ export const api = {
         createdAt: string;
       }>;
     }>(`/api/conversations/${encodeURIComponent(id)}`),
+  deleteConversation: (id: string) =>
+    apiFetch<{ deleted: boolean; id: string }>(`/api/conversations/${encodeURIComponent(id)}`, {
+      method: "DELETE",
+    }),
+  clearConversations: () =>
+    apiFetch<{ deleted: boolean; count: number }>("/api/conversations", {
+      method: "DELETE",
+    }),
   createGroupOrder: (restaurantId: string, title: string) =>
     apiFetch<{ code: string; title: string }>("/api/group-orders", {
       method: "POST",
@@ -382,11 +399,64 @@ export const api = {
       participantName: string;
       participantDiet: string;
       participantAllergens: string[];
+      avatarId?: string;
       dishId: string;
       quantity: number;
     }
   ) =>
     apiFetch<Record<string, unknown>>(`/api/group-orders/${encodeURIComponent(code)}/items`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  updateGroupItem: (code: string, itemId: string, quantity: number) =>
+    apiFetch<Record<string, unknown>>(
+      `/api/group-orders/${encodeURIComponent(code)}/items/${encodeURIComponent(itemId)}`,
+      {
+        method: "PATCH",
+        body: JSON.stringify({ quantity }),
+      }
+    ),
+  removeGroupItem: (code: string, itemId: string) =>
+    apiFetch<Record<string, unknown>>(
+      `/api/group-orders/${encodeURIComponent(code)}/items/${encodeURIComponent(itemId)}`,
+      { method: "DELETE" }
+    ),
+  getGroupChat: (code: string) =>
+    apiFetch<{
+      messages: Array<{
+        id: string;
+        senderRole: "USER" | "GENIE";
+        senderName: string;
+        avatarId?: string | null;
+        mood?: string | null;
+        body: string;
+        createdAt: string;
+      }>;
+    }>(`/api/group-orders/${encodeURIComponent(code)}/chat`),
+  sendGroupChat: (
+    code: string,
+    payload: { senderName: string; avatarId?: string; message: string; askGenie?: boolean }
+  ) =>
+    apiFetch<{
+      message: {
+        id: string;
+        senderRole: "USER" | "GENIE";
+        senderName: string;
+        avatarId?: string | null;
+        mood?: string | null;
+        body: string;
+        createdAt: string;
+      };
+      genieReply: {
+        id: string;
+        senderRole: "USER" | "GENIE";
+        senderName: string;
+        avatarId?: string | null;
+        mood?: string | null;
+        body: string;
+        createdAt: string;
+      } | null;
+    }>(`/api/group-orders/${encodeURIComponent(code)}/chat`, {
       method: "POST",
       body: JSON.stringify(payload),
     }),

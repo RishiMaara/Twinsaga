@@ -4,6 +4,7 @@ import { api } from "../api";
 import type { CartState, OrderSummary } from "../types";
 import { OrderTrackerCard } from "./OrderTrackerCard";
 import { ReportIssueModal } from "./ReportIssueModal";
+import { GenieMascot, triggerGenieReaction } from "./GenieMascot";
 
 export const OrdersPage: React.FC<{
   orders: OrderSummary[];
@@ -23,13 +24,16 @@ export const OrdersPage: React.FC<{
     try {
       const res = await api.reorder(orderId);
       onReordered(res.cart);
-      setNote(
+      const msg =
         res.skipped.length > 0
           ? `Added ${res.added} safe item(s). Skipped ${res.skipped.length} item(s) blocked by your current safety profile.`
-          : `Added ${res.added} item(s) straight to your cart!`
-      );
+          : `Added ${res.added} item(s) straight to your cart!`;
+      setNote(msg);
+      triggerGenieReaction(msg, res.skipped.length > 0 ? "shield" : "delicious");
     } catch (e) {
-      setNote(e instanceof Error ? e.message : "Could not reorder.");
+      const msg = e instanceof Error ? e.message : "Could not reorder.";
+      setNote(msg);
+      triggerGenieReaction(msg, "alarm");
     } finally {
       setBusyId(null);
     }
@@ -38,20 +42,24 @@ export const OrdersPage: React.FC<{
   return (
     <div className="flex-1 overflow-y-auto px-4 py-6 md:px-8">
       <div className="mx-auto max-w-4xl space-y-6">
-        <div>
-          <div className="mb-1 inline-flex items-center gap-1.5 rounded-full bg-orange-100 px-2.5 py-0.5 text-[11px] font-bold uppercase tracking-wide text-orange-700">
-            <History className="h-3 w-3" />
-            Live & Past Orders
+        <div className="flex items-center gap-3.5">
+          <GenieMascot mood={active.length > 0 ? "delivery" : "delicious"} size={56} showBadge />
+          <div>
+            <div className="mb-1 inline-flex items-center gap-1.5 rounded-full bg-orange-100 px-2.5 py-0.5 text-[11px] font-bold uppercase tracking-wide text-orange-700">
+              <History className="h-3 w-3" />
+              Live & Past Orders
+            </div>
+            <h1 className="text-2xl font-extrabold tracking-tight text-stone-900">Your Orders</h1>
+            <p className="text-sm text-stone-500">
+              Real-time SSE lifecycle updates and 1-tap safe reordering.
+            </p>
           </div>
-          <h1 className="text-2xl font-extrabold tracking-tight text-stone-900">Your Orders</h1>
-          <p className="text-sm text-stone-500">
-            Real-time SSE lifecycle updates and 1-tap safe reordering.
-          </p>
         </div>
 
         {note && (
-          <div className="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-2.5 text-xs font-semibold text-emerald-800">
-            ✓ {note}
+          <div className="flex items-center gap-3 rounded-2xl border border-emerald-200 bg-emerald-50 px-4 py-2.5 text-xs font-semibold text-emerald-800 shadow-sm">
+            <GenieMascot mood={/skipped|blocked/i.test(note) ? "shield" : "delicious"} size={40} />
+            <span>{note}</span>
           </div>
         )}
 

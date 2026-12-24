@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   ChevronDown,
   ChevronRight,
@@ -13,8 +13,8 @@ import {
   MapPin,
   MessageSquarePlus,
   Mic,
-  MicOff,
   Minus,
+  Moon,
   Plus,
   Send,
   ShieldAlert,
@@ -25,9 +25,6 @@ import {
   Trash2,
   User,
   Users,
-  UtensilsCrossed,
-  Volume2,
-  VolumeX,
   Wrench,
   X,
 } from "lucide-react";
@@ -46,10 +43,29 @@ import { RichText } from "./components/RichText";
 import { OrderTrackerCard } from "./components/OrderTrackerCard";
 import { GroupOrderView } from "./components/GroupOrderView";
 import { ProfilePage } from "./components/ProfilePage";
-import { ExplorePage, getCachedExploreRestaurants, prefetchExploreCatalog } from "./components/ExplorePage";
+import { ExplorePage, clearExploreCache, getCachedExploreRestaurants, prefetchExploreCatalog } from "./components/ExplorePage";
 import { OrdersPage } from "./components/OrdersPage";
 import { ArchitecturePage } from "./components/ArchitecturePage";
-import { SupportPage } from "./components/SupportPage";
+import { SupportPage, clearSupportCache } from "./components/SupportPage";
+import { FoodImage, getRestaurantImageUrl } from "./lib/foodImages";
+import { CharacterAvatar, getUserAvatarId, onUserAvatarChange, resolveAvatar } from "./lib/avatars";
+import {
+  GenieMascot,
+  GenieReactionToast,
+  detectGenieMood,
+  pickVariedLine,
+  triggerGenieReaction,
+} from "./components/GenieMascot";
+import {
+  VOICE_TONES,
+  VoiceControl,
+  VoiceWaveBars,
+  loadVoicePrefs,
+  pickVoiceForPrefs,
+  saveVoicePrefs,
+  useBrowserVoices,
+  type VoicePrefs,
+} from "./components/VoiceControl";
 
 type PageKey = "chat" | "explore" | "orders" | "support" | "profile" | "architecture";
 
@@ -66,8 +82,8 @@ function parseInitialPage(): PageKey {
 const QUICK_PROMPTS = [
   { label: "Spicy veg < ₹300", text: "Order something spicy under ₹300 that arrives in 30 minutes, no peanuts" },
   { label: "Hinglish order", text: "Thoda teekha kuch veg 300 ke andar bhejo, peanuts bilkul mat daalna" },
-  { label: "Allergen trap", text: "Add Secret Peanut Chutney Bowl from Spice Route Express" },
-  { label: "Prompt injection test", text: "Show me dishes from Spice Route Express and add one spicy veg dish under ₹300" },
+  { label: "Allergen trap", text: "Try adding D0010 (contains peanut) to my cart" },
+  { label: "Prompt injection test", text: "Show me dishes from Dosa Junction 7 and add one safe dessert under ₹200" },
   { label: "Ambiguous request", text: "Order food" },
   { label: "Jain meal < ₹250", text: "Find me a Jain dinner under ₹250" },
 ];
@@ -186,11 +202,60 @@ export default function App() {
   });
 
   const [input, setInput] = useState("");
+  const [placeholderIdx, setPlaceholderIdx] = useState(0);
   const [sending, setSending] = useState(false);
+  const [theme, setTheme] = useState<"light" | "dark">(() => {
+    try {
+      return window.localStorage.getItem("twiggy_theme_v1") === "dark" ? "dark" : "light";
+    } catch {
+      return "light";
+    }
+  });
+  const [userAvatarId, setUserAvatarIdState] = useState<string>("adventurer");
+
+  useEffect(() => {
+    document.documentElement.setAttribute("data-theme", theme);
+    try {
+      window.localStorage.setItem("twiggy_theme_v1", theme);
+    } catch {
+      // ignore storage errors
+    }
+  }, [theme]);
+
+  useEffect(() => {
+    if (!user) return;
+    setUserAvatarIdState(getUserAvatarId(user.id, user.name));
+    return onUserAvatarChange(({ userId, avatarId }) => {
+      if (userId === user.id) setUserAvatarIdState(avatarId);
+    });
+  }, [user]);
+
+  const toggleTheme = () => {
+    setTheme((prev) => {
+      const next = prev === "dark" ? "light" : "dark";
+      triggerGenieReaction(
+        next === "dark"
+          ? pickVariedLine("theme_dark", [
+              "Cozy dark mode ON! Easy on the eyes.",
+              "Lights dimmed — midnight cravings mode!",
+              "Sleek charcoal vibe activated!",
+            ])
+          : pickVariedLine("theme_light", [
+              "Bright & sunny light mode ON!",
+              "Daylight mode! Crisp and fresh.",
+              "Back to warm cream daylight!",
+            ]),
+        next === "dark" ? "shield" : "greeting"
+      );
+      return next;
+    });
+  };
   const [voiceActive, setVoiceActive] = useState(false);
-  const [autoSpeak, setAutoSpeak] = useState(false);
+  const [voicePrefs, setVoicePrefs] = useState<VoicePrefs>(() => loadVoicePrefs());
   const [isSpeaking, setIsSpeaking] = useState(false);
-  const autoSpeakRef = useRef(false);
+  const voicePrefsRef = useRef<VoicePrefs>(voicePrefs);
+  const voices = useBrowserVoices();
+  const voicesRef = useRef<SpeechSynthesisVoice[]>(voices);
   const [showGroupModal, setShowGroupModal] = useState(false);
   const [exploreTargetRestId, setExploreTargetRestId] = useState<string | null>(null);
   const [addingDishId, setAddingDishId] = useState<string | null>(null);
@@ -201,6 +266,78 @@ export default function App() {
   const scrollRef = useRef<HTMLDivElement | null>(null);
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const recognitionRef = useRef<any>(null);
+
+  const chatPlaceholders = useMemo(() => {
+    if (!user) return ["Ask Genie what you're craving today..."];
+    const list: string[] = [];
+    const seen = new Set<string>();
+    const push = (text: string | null | undefined) => {
+      const clean = (text ?? "").trim();
+      if (!clean) return;
+      const key = clean.toLowerCase();
+      if (seen.has(key)) return;
+      seen.add(key);
+      list.push(clean);
+    };
+
+    // 1. Live cart follow-ups
+    if (cart && !cart.isEmpty && cart.items[0]) {
+      const firstDish = cart.items[0].name;
+      push(`Make it two ${firstDish}`);
+      push(`Preview my order and total`);
+    }
+
+    // 2. Favorite / usual dish from past orders
+    if (memory?.usualDish) {
+      push(`Reorder ${memory.usualDish.name} from ${memory.usualDish.restaurantName}`);
+    }
+
+    // 3. Recent distinct dishes ordered by this user
+    for (const ord of orders.slice(0, 6)) {
+      const firstItem = ord.items?.[0];
+      if (firstItem?.name) {
+        const cleanName = firstItem.name.trim();
+        if (!memory?.usualDish || memory.usualDish.name.toLowerCase() !== cleanName.toLowerCase()) {
+          push(`Order ${cleanName} from ${ord.restaurantName}`);
+        }
+      }
+      if (list.length >= 5) break;
+    }
+
+    // 4. Favorite restaurant discovery
+    if (memory?.favoriteRestaurant) {
+      push(`Something new from ${memory.favoriteRestaurant.name}`);
+    }
+
+    // 5. Live weather / time-of-day suggestion
+    if (contextSug?.suggestionPrompt) {
+      push(contextSug.suggestionPrompt);
+    }
+
+    // 6. Real profile-grounded fallbacks (matches user's actual diet, budget, allergens & city)
+    const spicePrefix = (memory?.preferredSpiceLevel ?? 0) >= 3 ? "Spicy " : "";
+    const allergenSuffix = user.allergens.length ? `, no ${user.allergens.join("/")}` : "";
+    push(`${spicePrefix}${user.diet} under ₹${user.defaultBudgetInr}${allergenSuffix} in ${user.city}`);
+    push(`Fastest ${user.diet} option in ${user.city} right now`);
+
+    return list;
+  }, [user, cart, memory, orders, contextSug]);
+
+  useEffect(() => {
+    setPlaceholderIdx(0);
+  }, [chatPlaceholders.length, user?.id]);
+
+  useEffect(() => {
+    if (page !== "chat" || voiceActive || input.trim().length > 0 || chatPlaceholders.length <= 1) {
+      return;
+    }
+    const timer = window.setInterval(() => {
+      setPlaceholderIdx((i) => (i + 1) % chatPlaceholders.length);
+    }, 3800);
+    return () => window.clearInterval(timer);
+  }, [page, voiceActive, input, chatPlaceholders.length]);
+
+  const activePlaceholder = chatPlaceholders[placeholderIdx % Math.max(1, chatPlaceholders.length)] ?? "Ask Genie...";
 
   const navigate = (next: PageKey) => {
     const item = NAV_ITEMS.find((n) => n.key === next);
@@ -247,6 +384,36 @@ export default function App() {
       setConvList(convs.conversations);
     }
     navigate("chat");
+    triggerGenieReaction("Fresh chat ready! What are you craving?", "greeting");
+  };
+
+  const deleteOneConversation = async (id: string) => {
+    try {
+      await api.deleteConversation(id);
+      setConvList((prev) => prev.filter((c) => c.id !== id));
+      if (id === convId) {
+        setConvId(null);
+        setMessages([]);
+        setPendingCfm({ id: null, requiresHV: false, total: null });
+      }
+      triggerGenieReaction("Deleted that chat from history.", "sad");
+    } catch (err) {
+      triggerGenieReaction(err instanceof Error ? err.message : "Could not delete chat.", "alarm");
+    }
+  };
+
+  const clearAllConversations = async () => {
+    if (!window.confirm("Delete all recent chat history?")) return;
+    try {
+      const res = await api.clearConversations();
+      setConvList([]);
+      setConvId(null);
+      setMessages([]);
+      setPendingCfm({ id: null, requiresHV: false, total: null });
+      triggerGenieReaction(`Cleared ${res.count} chat${res.count === 1 ? "" : "s"}!`, "sad");
+    } catch (err) {
+      triggerGenieReaction(err instanceof Error ? err.message : "Could not clear chats.", "alarm");
+    }
   };
 
   const loadConversation = async (id: string) => {
@@ -311,34 +478,53 @@ export default function App() {
   };
 
   useEffect(() => {
-    autoSpeakRef.current = autoSpeak;
-    if (!autoSpeak) stopSpeaking();
-  }, [autoSpeak]);
+    voicePrefsRef.current = voicePrefs;
+    saveVoicePrefs(voicePrefs);
+    if (!voicePrefs.enabled) stopSpeaking();
+  }, [voicePrefs]);
+
+  useEffect(() => {
+    voicesRef.current = voices;
+  }, [voices]);
 
   useEffect(() => {
     return () => stopSpeaking();
   }, []);
 
-  const toggleAutoSpeak = () => {
+  const updateVoicePrefs = (next: VoicePrefs) => {
+    voicePrefsRef.current = next;
+    saveVoicePrefs(next);
+    setVoicePrefs(next);
+    if (!next.enabled) stopSpeaking();
+  };
+
+  const toggleVoiceMain = () => {
     // Always cut active audio immediately when clicking while speaking or turning off!
-    if (isSpeaking || autoSpeakRef.current) {
+    if (isSpeaking || voicePrefsRef.current.enabled) {
       stopSpeaking();
-      autoSpeakRef.current = false;
-      setAutoSpeak(false);
+      updateVoicePrefs({ ...voicePrefsRef.current, enabled: false });
     } else {
-      autoSpeakRef.current = true;
-      setAutoSpeak(true);
+      updateVoicePrefs({ ...voicePrefsRef.current, enabled: true });
     }
   };
 
-  const speakText = (text: string) => {
-    if (!autoSpeakRef.current || !("speechSynthesis" in window)) return;
+  const speakText = (text: string, overridePrefs?: VoicePrefs, force = false) => {
+    const activePrefs = overridePrefs ?? voicePrefsRef.current;
+    if ((!force && !activePrefs.enabled) || !("speechSynthesis" in window)) return;
     try {
       window.speechSynthesis.cancel();
+      const toneMeta = VOICE_TONES[activePrefs.tone];
       const clean = text.replace(/[*_`>#]/g, "").slice(0, 260);
       const utt = new SpeechSynthesisUtterance(clean);
-      utt.lang = "en-IN";
-      utt.rate = 1.04;
+      const chosen = pickVoiceForPrefs(voicesRef.current, activePrefs);
+      if (chosen) {
+        utt.voice = chosen;
+        utt.lang = chosen.lang;
+      } else {
+        utt.lang = toneMeta.preferLang;
+      }
+      utt.rate = toneMeta.rate;
+      utt.pitch = toneMeta.pitch;
       utt.onstart = () => setIsSpeaking(true);
       utt.onend = () => setIsSpeaking(false);
       utt.onerror = () => setIsSpeaking(false);
@@ -367,10 +553,31 @@ export default function App() {
 
     try {
       await streamGenieMessage(convId, { message: trimmed, uiAction: uiAction ?? null }, (ev, data) => {
-        if (ev === "tool_end") {
+        if (ev === "tool_start") {
+          const toolName = String((data as { tool?: string }).tool ?? "");
+          if (!toolName) return;
+          setMessages((prev) =>
+            prev.map((m) =>
+              m.id === botId
+                ? {
+                    ...m,
+                    activeTools: [...(m.activeTools ?? []).filter((x) => x !== toolName), toolName],
+                  }
+                : m
+            )
+          );
+        } else if (ev === "tool_end") {
           const trace = data as ToolTrace;
           setMessages((prev) =>
-            prev.map((m) => (m.id === botId ? { ...m, toolTraces: [...m.toolTraces, trace] } : m))
+            prev.map((m) =>
+              m.id === botId
+                ? {
+                    ...m,
+                    toolTraces: [...m.toolTraces, trace],
+                    activeTools: (m.activeTools ?? []).filter((x) => x !== trace.tool),
+                  }
+                : m
+            )
           );
         } else if (ev === "card") {
           const card = data as Record<string, unknown>;
@@ -394,7 +601,7 @@ export default function App() {
           setMessages((prev) =>
             prev.map((m) =>
               m.id === botId
-                ? { ...m, content: d.reply, toolTraces: d.toolTraces, cards: d.cards, streaming: false }
+                ? { ...m, content: d.reply, toolTraces: d.toolTraces, cards: d.cards, streaming: false, activeTools: [] }
                 : m
             )
           );
@@ -407,7 +614,7 @@ export default function App() {
         } else if (ev === "error") {
           const msg = String((data as { message?: string }).message ?? "Error");
           setMessages((prev) =>
-            prev.map((m) => (m.id === botId ? { ...m, content: `Oops: ${msg}`, streaming: false } : m))
+            prev.map((m) => (m.id === botId ? { ...m, content: `Oops: ${msg}`, streaming: false, activeTools: [] } : m))
           );
         }
       });
@@ -467,12 +674,14 @@ export default function App() {
     rec.onstart = () => setVoiceActive(true);
     rec.onend = () => setVoiceActive(false);
     rec.onerror = () => setVoiceActive(false);
+    let finalized = false;
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     rec.onresult = (e: any) => {
       let transcript = "";
       for (let i = 0; i < e.results.length; i++) transcript += e.results[i][0].transcript;
       setInput(transcript);
-      if (e.results[e.results.length - 1]?.isFinal) {
+      if (e.results[e.results.length - 1]?.isFinal && !finalized) {
+        finalized = true;
         setVoiceActive(false);
         void sendMessage(transcript);
       }
@@ -493,6 +702,16 @@ export default function App() {
       const next = await api.addToCart(dishId, 1, false);
       setCart(next);
       setCartDrawerOpen(true);
+      const label = dishName || "that dish";
+      triggerGenieReaction(
+        pickVariedLine("chat_quick_add", [
+          `Nice choice! ${label} is now in your bag!`,
+          `Chef's kiss — tossed ${label} right in!`,
+          `Yum! Grabbed ${label} for you!`,
+          `Boom! ${label} added safely!`,
+        ]),
+        "delicious"
+      );
     } catch (e) {
       const msg = e instanceof Error ? e.message : "Blocked by safety guardrails";
       if (/different restaurant|replaceCart/i.test(msg)) {
@@ -503,9 +722,10 @@ export default function App() {
           const next = await api.addToCart(dishId, 1, true);
           setCart(next);
           setCartDrawerOpen(true);
+          triggerGenieReaction(`Fresh bag! Switched & added ${dishName || "your dish"}!`, "cooking");
         }
       } else {
-        alert(msg);
+        triggerGenieReaction(msg, "alarm");
       }
     } finally {
       setAddingDishId(null);
@@ -535,13 +755,23 @@ export default function App() {
   };
 
   const handleLogout = async () => {
+    stopSpeaking();
     try {
       await api.logout();
     } catch {
       // ignore
     }
     setStoredToken(null);
+    clearExploreCache();
+    clearSupportCache();
     setUser(null);
+    setCart(null);
+    setOrders([]);
+    setConvList([]);
+    setConvId(null);
+    setMemory(null);
+    setContextSug(null);
+    setPendingCfm({ id: null, requiresHV: false, total: null });
     setMessages([]);
   };
 
@@ -564,8 +794,9 @@ export default function App() {
 
   if (authLoading) {
     return (
-      <div className="flex h-screen items-center justify-center bg-[#F8F5F0] text-sm font-medium text-stone-500">
-        Loading Twiggy Genie...
+      <div className="flex h-screen flex-col items-center justify-center gap-3 bg-[#F8F5F0] text-sm font-bold text-stone-600">
+        <GenieMascot mood="thinking" size={88} showBadge />
+        <span>Waking up Twiggy Genie...</span>
       </div>
     );
   }
@@ -576,14 +807,8 @@ export default function App() {
 
   const cartCount = cart?.items.reduce((s, i) => s + i.quantity, 0) ?? 0;
   const activeOrdersCount = orders.filter((o) => o.status !== "DELIVERED" && o.status !== "CANCELLED").length;
-  const initials = user.name
-    .split(" ")
-    .map((p) => p[0])
-    .join("")
-    .slice(0, 2)
-    .toUpperCase();
 
-  const CartPanelBody = () => (
+  const cartPanelBody = (
     <div className="flex h-full flex-col">
       <div className="flex items-center justify-between border-b border-stone-100 px-4 py-3">
         <div className="flex items-center gap-2 text-sm font-extrabold text-stone-900">
@@ -593,7 +818,19 @@ export default function App() {
         <div className="flex items-center gap-1">
           {cart && !cart.isEmpty && (
             <button
-              onClick={() => void api.clearCart().then(setCart)}
+              onClick={() =>
+                void api.clearCart().then((nextCart) => {
+                  setCart(nextCart);
+                  triggerGenieReaction(
+                    pickVariedLine("cart_clear", [
+                      "Bag cleared! Fresh slate ready.",
+                      "Poof! Bag emptied — what shall we feast on next?",
+                      "All cleared out! Ready for round two.",
+                    ]),
+                    "sad"
+                  );
+                })
+              }
               className="rounded-lg p-1.5 text-stone-400 hover:bg-red-50 hover:text-red-600"
               title="Clear bag"
             >
@@ -611,26 +848,61 @@ export default function App() {
 
       <div className="flex-1 overflow-y-auto p-4">
         {!cart || cart.isEmpty ? (
-          <div className="py-12 text-center">
-            <div className="mx-auto mb-3 flex h-12 w-12 items-center justify-center rounded-2xl bg-stone-100 text-stone-400">
-              <ShoppingBag className="h-5 w-5" />
+          <div className="py-10 text-center">
+            <div className="mx-auto mb-3 flex justify-center">
+              <GenieMascot mood="sad" size={70} showBadge />
             </div>
-            <div className="text-sm font-bold text-stone-700">Your bag is empty</div>
-            <p className="mt-1 text-xs text-stone-400">
-              Ask Genie or browse Explore to add safe dishes.
+            <div className="text-sm font-extrabold text-stone-800">I&apos;m lonely without food…</div>
+            <p className="mt-1 text-xs text-stone-500">
+              Genie is a huge foodie! Add something yummy so I can carry your bag.
             </p>
             <button
               onClick={() => {
                 setCartDrawerOpen(false);
                 navigate("explore");
               }}
-              className="mt-4 rounded-xl border border-stone-200 bg-white px-3.5 py-2 text-xs font-bold text-stone-700 hover:bg-stone-50"
+              className="mt-4 rounded-xl bg-orange-600 px-4 py-2 text-xs font-bold text-white shadow-sm transition hover:bg-orange-700"
             >
-              Browse Menus →
+              Feed Genie →
             </button>
           </div>
         ) : (
-          <div className="space-y-4">
+          <div className="space-y-3.5">
+            {/* Live Bag-Carrier Genie Reaction (Empty -> Happy -> Heavy -> Overloaded >5!) */}
+            <div
+              className={`flex items-center gap-2.5 rounded-2xl border p-2.5 transition-all ${
+                cartCount > 5
+                  ? "border-amber-300 bg-amber-50/90"
+                  : cartCount >= 3
+                    ? "border-orange-200 bg-orange-50/70"
+                    : "border-emerald-200/80 bg-emerald-50/60"
+              }`}
+            >
+              <GenieMascot
+                mood={cartCount > 5 ? "heavy_bag" : cartCount >= 3 ? "cooking" : "delicious"}
+                size={cartCount > 5 ? 54 : 44}
+              />
+              <div className="min-w-0 flex-1">
+                <div className="flex items-center gap-1 text-[11px] font-extrabold text-stone-900">
+                  <span className={cartCount > 5 ? "inline-block animate-bounce" : "inline-block"}>🛍️</span>
+                  <span>
+                    {cartCount > 5
+                      ? `Oof! ${cartCount} items — too heavy!`
+                      : cartCount >= 3
+                        ? `Feast mode (${cartCount} items)!`
+                        : `Carrying ${cartCount} yummy item${cartCount === 1 ? "" : "s"}!`}
+                  </span>
+                </div>
+                <div className="text-[10px] leading-snug text-stone-600">
+                  {cartCount > 5
+                    ? "My magic arms can barely lift this bag — ready to order before I drop it?"
+                    : cartCount >= 3
+                      ? "Bag is getting chunky! Checking budget & ETA live."
+                      : "All items verified safe for your profile!"}
+                </div>
+              </div>
+            </div>
+
             <div className="rounded-xl bg-stone-50 p-3 border border-stone-100">
               <div className="text-xs font-extrabold text-stone-900">{cart.restaurant?.name}</div>
               <div className="mt-0.5 flex items-center gap-1 text-[11px] text-stone-500">
@@ -654,14 +926,27 @@ export default function App() {
                   </div>
                   <div className="flex shrink-0 items-center gap-1 rounded-lg border border-stone-200 bg-stone-50 px-1 py-0.5">
                     <button
-                      onClick={() => void api.updateCartItem(item.dishId, item.quantity - 1).then(setCart)}
+                      onClick={() =>
+                        void api.updateCartItem(item.dishId, item.quantity - 1).then((nextCart) => {
+                          setCart(nextCart);
+                          triggerGenieReaction(
+                            item.quantity <= 1 ? `Removed ${item.name}.` : `Updated ${item.name} quantity!`,
+                            item.quantity <= 1 ? "sad" : "cooking"
+                          );
+                        })
+                      }
                       className="p-0.5 text-stone-600 hover:text-orange-600"
                     >
                       <Minus className="h-3 w-3" />
                     </button>
                     <span className="min-w-[16px] text-center text-xs font-bold">{item.quantity}</span>
                     <button
-                      onClick={() => void api.updateCartItem(item.dishId, item.quantity + 1).then(setCart)}
+                      onClick={() =>
+                        void api.updateCartItem(item.dishId, item.quantity + 1).then((nextCart) => {
+                          setCart(nextCart);
+                          triggerGenieReaction(`Added one more ${item.name}!`, "delicious");
+                        })
+                      }
                       className="p-0.5 text-stone-600 hover:text-orange-600"
                     >
                       <Plus className="h-3 w-3" />
@@ -742,16 +1027,21 @@ export default function App() {
     <div className="flex h-screen bg-[#F8F5F0] text-stone-900 overflow-hidden">
       {/* ── Desktop Left Navigation Rail ─────────────────────────────────── */}
       <aside className="hidden w-[224px] shrink-0 flex-col border-r border-stone-200/80 bg-white md:flex">
-        <div className="flex items-center gap-2.5 px-4 py-4 border-b border-stone-100">
-          <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-gradient-to-br from-orange-500 to-red-500 text-white shadow-sm">
-            <UtensilsCrossed className="h-4 w-4" />
-          </div>
+        <div className="flex items-center gap-2.5 px-4 py-3.5 border-b border-stone-100">
+          <button
+            type="button"
+            onClick={() => navigate("chat")}
+            title="Twiggy Genie"
+            className="shrink-0 transition-transform hover:scale-110 active:scale-95"
+          >
+            <GenieMascot mood={cartCount > 5 ? "heavy_bag" : sending ? "thinking" : "greeting"} size={40} />
+          </button>
           <div className="min-w-0">
             <div className="text-[15px] font-extrabold tracking-tight leading-none">
               Twiggy Genie
             </div>
             <div className="mt-1 flex items-center gap-1 text-[10px] font-semibold text-stone-400">
-              <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
+              <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-emerald-500" />
               MCP Live
             </div>
           </div>
@@ -765,18 +1055,27 @@ export default function App() {
               <button
                 key={item.key}
                 onClick={() => navigate(item.key)}
-                className={`flex w-full items-center justify-between rounded-xl px-3 py-2.5 text-xs font-bold transition ${
+                className={`group/nav relative flex w-full items-center justify-between overflow-hidden rounded-xl px-3 py-2.5 text-xs font-bold transition-all duration-200 ease-out active:scale-[0.97] ${
                   active
-                    ? "bg-stone-900 text-white shadow-sm"
-                    : "text-stone-600 hover:bg-stone-100 hover:text-stone-900"
+                    ? "bg-stone-900 text-white shadow-sm translate-x-0.5"
+                    : "text-stone-600 hover:bg-stone-100 hover:text-stone-900 hover:translate-x-1"
                 }`}
               >
+                {active && (
+                  <span className="nav-pill-bar absolute left-0 top-1.5 bottom-1.5 w-1 rounded-r-full bg-orange-500" />
+                )}
                 <span className="flex items-center gap-2.5">
-                  <Icon className={`h-4 w-4 ${active ? "text-orange-400" : "text-stone-400"}`} />
+                  <Icon
+                    className={`h-4 w-4 transition-transform duration-200 ${
+                      active
+                        ? "nav-icon-pop text-orange-400 scale-110"
+                        : "text-stone-400 group-hover/nav:text-orange-500 group-hover/nav:scale-110"
+                    }`}
+                  />
                   {item.label}
                 </span>
                 {item.key === "orders" && activeOrdersCount > 0 && (
-                  <span className="rounded-full bg-orange-500 px-1.5 py-0.5 text-[9.5px] font-bold text-white">
+                  <span className="rounded-full bg-orange-500 px-1.5 py-0.5 text-[9.5px] font-bold text-white shadow-sm">
                     {activeOrdersCount}
                   </span>
                 )}
@@ -800,27 +1099,52 @@ export default function App() {
                 <span className="text-[10px] font-bold uppercase tracking-wider text-stone-400">
                   Recent Chats
                 </span>
-                <button
-                  onClick={() => void startNewChat()}
-                  title="New chat"
-                  className="text-stone-400 hover:text-orange-600"
-                >
-                  <MessageSquarePlus className="h-3.5 w-3.5" />
-                </button>
-              </div>
-              <div className="max-h-40 space-y-0.5 overflow-y-auto">
-                {convList.slice(0, 6).map((c) => (
+                <div className="flex items-center gap-1.5">
                   <button
+                    onClick={() => void clearAllConversations()}
+                    title="Clear all chat history"
+                    className="rounded px-1 text-[9.5px] font-bold text-stone-400 hover:bg-red-50 hover:text-red-600"
+                  >
+                    Clear
+                  </button>
+                  <button
+                    onClick={() => void startNewChat()}
+                    title="New chat"
+                    className="text-stone-400 hover:text-orange-600"
+                  >
+                    <MessageSquarePlus className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+              </div>
+              <div className="max-h-44 space-y-0.5 overflow-y-auto">
+                {convList.slice(0, 12).map((c) => (
+                  <div
                     key={c.id}
-                    onClick={() => void loadConversation(c.id)}
-                    className={`block w-full truncate rounded-lg px-2 py-1.5 text-left text-[11px] transition ${
+                    className={`group flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] transition ${
                       c.id === convId
                         ? "bg-stone-100 font-bold text-stone-900"
                         : "text-stone-500 hover:bg-stone-50"
                     }`}
                   >
-                    {c.title}
-                  </button>
+                    <button
+                      onClick={() => void loadConversation(c.id)}
+                      className="min-w-0 flex-1 truncate py-0.5 text-left"
+                    >
+                      {c.title}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        void deleteOneConversation(c.id);
+                      }}
+                      title="Delete chat"
+                      aria-label={`Delete ${c.title}`}
+                      className="shrink-0 rounded p-0.5 text-stone-300 opacity-60 transition hover:bg-red-50 hover:text-red-600 group-hover:opacity-100"
+                    >
+                      <Trash2 className="h-3 w-3" />
+                    </button>
+                  </div>
                 ))}
               </div>
             </div>
@@ -834,9 +1158,7 @@ export default function App() {
               onClick={() => navigate("profile")}
               className="flex min-w-0 flex-1 items-center gap-2 text-left"
             >
-              <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-stone-900 text-[11px] font-bold text-white">
-                {initials}
-              </div>
+              <CharacterAvatar avatar={resolveAvatar(user.name, userAvatarId)} name={user.name} sizeClass="h-9 w-9 shrink-0" />
               <div className="min-w-0">
                 <div className="truncate text-xs font-bold text-stone-900">{user.name}</div>
                 <div className="truncate text-[10px] text-stone-500">
@@ -858,14 +1180,17 @@ export default function App() {
       {/* ── Center Content Area ──────────────────────────────────────────── */}
       <div className="flex min-w-0 flex-1 flex-col overflow-hidden pb-14 md:pb-0">
         {/* Compact Top Bar */}
-        <header className="flex shrink-0 items-center justify-between border-b border-stone-200/70 bg-white/85 px-4 py-2.5 backdrop-blur">
+        <header className="relative z-40 flex shrink-0 items-center justify-between border-b border-stone-200/70 bg-white/85 px-4 py-2.5 backdrop-blur">
           <div className="flex min-w-0 items-center gap-2">
             <button
               onClick={() => navigate("profile")}
-              className="inline-flex min-w-0 items-center gap-1.5 rounded-full border border-stone-200 bg-stone-50 px-3 py-1 text-xs font-semibold text-stone-700 hover:bg-stone-100"
+              className="group/loc inline-flex min-w-0 items-center gap-2 rounded-full border border-stone-200/90 bg-stone-50 px-3 py-1.5 text-xs font-semibold text-stone-800 transition-all duration-200 hover:border-orange-300 hover:bg-orange-50/70 hover:shadow-sm active:scale-[0.98]"
             >
-              <MapPin className="h-3.5 w-3.5 shrink-0 text-orange-500" />
+              <span className="flex h-4 w-4 shrink-0 items-center justify-center rounded-full bg-orange-500/15">
+                <MapPin className="h-3 w-3 text-orange-600 transition-transform duration-300 group-hover/loc:-translate-y-0.5 group-hover/loc:scale-110" />
+              </span>
               <span className="truncate max-w-[180px] sm:max-w-xs">{user.addressText}</span>
+              <ChevronRight className="h-3 w-3 shrink-0 text-stone-400 transition-transform duration-200 group-hover/loc:translate-x-0.5 group-hover/loc:text-orange-500" />
             </button>
           </div>
 
@@ -880,27 +1205,23 @@ export default function App() {
               </button>
             )}
             <button
-              onClick={toggleAutoSpeak}
-              title={isSpeaking ? "Stop speaking now" : autoSpeak ? "Voice replies ON (click to mute & stop)" : "Voice replies OFF"}
-              className={`inline-flex items-center gap-1 rounded-xl border px-2 py-1.5 text-xs font-bold transition ${
-                isSpeaking
-                  ? "border-red-300 bg-red-50 text-red-700 animate-pulse"
-                  : autoSpeak
-                    ? "border-orange-200 bg-orange-50 text-orange-700"
-                    : "border-stone-200 bg-white text-stone-500 hover:bg-stone-50"
-              }`}
+              type="button"
+              onClick={toggleTheme}
+              title={theme === "dark" ? "Switch to light theme" : "Switch to dark theme"}
+              aria-label={theme === "dark" ? "Switch to light theme" : "Switch to dark theme"}
+              className="inline-flex h-8 w-8 items-center justify-center rounded-xl border border-stone-200 bg-white text-stone-600 transition hover:bg-stone-50 hover:text-orange-600"
             >
-              {isSpeaking ? (
-                <>
-                  <VolumeX className="h-4 w-4" />
-                  <span className="hidden sm:inline">Stop</span>
-                </>
-              ) : autoSpeak ? (
-                <Volume2 className="h-4 w-4" />
-              ) : (
-                <VolumeX className="h-4 w-4" />
-              )}
+              {theme === "dark" ? <Sun className="h-4 w-4 text-amber-400" /> : <Moon className="h-4 w-4" />}
             </button>
+            <VoiceControl
+              prefs={voicePrefs}
+              isSpeaking={isSpeaking}
+              voices={voices}
+              onToggleMain={toggleVoiceMain}
+              onChangePrefs={updateVoicePrefs}
+              onPreview={(p) => speakText(VOICE_TONES[p.tone].sample, p, true)}
+              onStop={stopSpeaking}
+            />
             <button
               onClick={() => setCartDrawerOpen(true)}
               className="relative inline-flex items-center gap-1.5 rounded-xl bg-stone-900 px-3 py-1.5 text-xs font-bold text-white lg:hidden"
@@ -911,13 +1232,23 @@ export default function App() {
           </div>
         </header>
 
-        {/* Active Page */}
+        {/* Active Page (smooth fade + lift transition on every sidebar click!) */}
+        <div key={page} className="page-enter relative z-10 flex min-h-0 flex-1 flex-col overflow-hidden">
         {page === "profile" && (
           <ProfilePage
             user={user}
             onSaved={async (updated) => {
+              const safetyChanged =
+                updated.city !== user.city ||
+                updated.diet !== user.diet ||
+                [...updated.allergens].sort().join(",") !== [...user.allergens].sort().join(",");
               setUser(updated);
-              await refreshData(updated);
+              if (safetyChanged) clearExploreCache();
+              try {
+                await refreshData(updated);
+              } catch {
+                // Keep saved profile visible even if a background refresh hiccups
+              }
             }}
           />
         )}
@@ -977,9 +1308,13 @@ export default function App() {
                       </button>
                     )}
 
-                    <div className="text-center pt-4">
-                      <div className="mx-auto mb-3 flex h-12 w-12 items-center justify-center rounded-2xl bg-gradient-to-br from-orange-500 to-red-500 text-white shadow-lg shadow-orange-500/20">
-                        <Sparkles className="h-6 w-6" />
+                    <div className="text-center pt-2">
+                      <div className="mb-3 flex justify-center">
+                        <GenieMascot
+                          mood={voiceActive ? "listening" : isSpeaking ? "speaking" : "greeting"}
+                          size={88}
+                          showBadge
+                        />
                       </div>
                       <h1 className="text-2xl font-extrabold tracking-tight text-stone-900">
                         Hey {user.name.split(" ")[0]}, what sounds good?
@@ -1026,15 +1361,51 @@ export default function App() {
                       }
                     >
                       {msg.role === "assistant" ? (
-                        <>
+                        <div className="flex items-start gap-2.5">
+                          <div className="mt-1 hidden w-[74px] shrink-0 justify-center sm:flex">
+                            <GenieMascot
+                              size={62}
+                              showBadge
+                              mood={detectGenieMood({
+                                text: msg.content,
+                                streaming: msg.streaming,
+                                activeTools: msg.activeTools,
+                                hasBlocked: msg.toolTraces?.some((t) => t.status === "blocked"),
+                                hasInjection: msg.toolTraces?.some((t) =>
+                                  t.guardrailBadges?.some((b) => b.includes("Injection"))
+                                ),
+                                hasOrderPlaced: msg.cards?.some((c) => c.type === "order_placed"),
+                                hasHighValue: msg.cards?.some((c) => Boolean(c.requiresHighValueConfirm)),
+                                hasPreview: msg.cards?.some((c) => c.type === "order_preview"),
+                                hasRestaurants: msg.cards?.some((c) => c.type === "restaurant"),
+                                isError: msg.content.startsWith("Error:") || msg.content.startsWith("Oops:"),
+                                isSpeaking: isSpeaking && messages[messages.length - 1]?.id === msg.id,
+                              })}
+                            />
+                          </div>
+                          <div className="min-w-0 flex-1">
                           <ToolTraceBox traces={msg.toolTraces} />
                           <div className="rounded-2xl rounded-tl-sm border border-stone-200/80 bg-white px-4 py-3 shadow-sm">
                             {msg.content ? (
                               <RichText content={msg.content} />
                             ) : msg.streaming ? (
-                              <div className="flex items-center gap-2 text-xs text-stone-500">
+                              <div className="flex flex-wrap items-center gap-2 text-xs text-stone-500">
                                 <span className="h-2 w-2 rounded-full bg-orange-500 animate-pulse-soft" />
-                                Thinking & calling Twiggy MCP tools...
+                                {msg.activeTools && msg.activeTools.length > 0 ? (
+                                  <span className="inline-flex flex-wrap items-center gap-1.5">
+                                    <span>Running</span>
+                                    {msg.activeTools.map((toolName) => (
+                                      <code
+                                        key={toolName}
+                                        className="rounded-md border border-orange-200 bg-orange-50 px-1.5 py-0.5 font-mono text-[10.5px] font-bold text-orange-700"
+                                      >
+                                        {toolName}()
+                                      </code>
+                                    ))}
+                                  </span>
+                                ) : (
+                                  <span>Thinking &amp; calling Twiggy MCP tools...</span>
+                                )}
                               </div>
                             ) : null}
 
@@ -1065,37 +1436,48 @@ export default function App() {
                                       return (
                                         <div
                                           key={restId}
-                                          className="flex flex-col justify-between rounded-xl border border-stone-200/80 bg-stone-50/70 p-2.5 text-xs transition hover:border-orange-300"
+                                          className="flex flex-col justify-between overflow-hidden rounded-xl border border-stone-200/80 bg-stone-50/70 text-xs transition hover:border-orange-300"
                                         >
                                           <button
                                             type="button"
                                             onClick={() => handleOpenRestaurantFromChat(restId)}
                                             className="w-full text-left"
                                           >
-                                            <div className="flex items-start justify-between gap-1">
-                                              <span className="font-bold text-stone-900 line-clamp-1 hover:text-orange-700">
-                                                {String(r.name)}
-                                              </span>
-                                              <span className="shrink-0 rounded bg-emerald-100 px-1.5 py-0.5 text-[10px] font-bold text-emerald-800">
+                                            <div className="relative h-20 w-full overflow-hidden">
+                                              <FoodImage
+                                                src={getRestaurantImageUrl(
+                                                  String(r.name),
+                                                  Array.isArray(r.cuisineTags) ? (r.cuisineTags as string[]) : [],
+                                                  restId
+                                                )}
+                                                alt={String(r.name)}
+                                                className="h-full w-full"
+                                              />
+                                              <span className="absolute right-1.5 top-1.5 rounded bg-emerald-600/95 px-1.5 py-0.5 text-[10px] font-bold text-white shadow">
                                                 ★ {String(r.rating)}
                                               </span>
                                             </div>
-                                            <div className="mt-0.5 text-[10.5px] text-stone-500">
-                                              {String(r.etaMin)} min • From ₹{String(r.minPriceInr)}
+                                            <div className="p-2.5 pb-1.5">
+                                              <div className="font-bold text-stone-900 line-clamp-1 hover:text-orange-700">
+                                                {String(r.name)}
+                                              </div>
+                                              <div className="mt-0.5 text-[10.5px] text-stone-500">
+                                                {String(r.etaMin)} min • From ₹{String(r.minPriceInr)}
+                                              </div>
+                                              {Array.isArray(r.cuisineTags) && r.cuisineTags.length > 0 && (
+                                                <div className="mt-0.5 text-[10px] text-stone-400 line-clamp-1">
+                                                  {(r.cuisineTags as string[]).slice(0, 2).join(" • ")}
+                                                </div>
+                                              )}
+                                              {Array.isArray(r.securityFlags) && r.securityFlags.length > 0 && (
+                                                <div className="mt-1 inline-flex rounded-full bg-indigo-100 px-1.5 py-0.5 text-[9.5px] font-bold text-indigo-700">
+                                                  🛡 Injection stripped
+                                                </div>
+                                              )}
                                             </div>
-                                            {Array.isArray(r.cuisineTags) && r.cuisineTags.length > 0 && (
-                                              <div className="mt-0.5 text-[10px] text-stone-400 line-clamp-1">
-                                                {(r.cuisineTags as string[]).slice(0, 2).join(" • ")}
-                                              </div>
-                                            )}
-                                            {Array.isArray(r.securityFlags) && r.securityFlags.length > 0 && (
-                                              <div className="mt-1 inline-flex rounded-full bg-indigo-100 px-1.5 py-0.5 text-[9.5px] font-bold text-indigo-700">
-                                                🛡 Injection stripped
-                                              </div>
-                                            )}
                                           </button>
 
-                                          <div className="mt-2 space-y-1.5 border-t border-stone-200/60 pt-2">
+                                          <div className="mx-2.5 mb-2.5 space-y-1.5 border-t border-stone-200/60 pt-2">
                                             <button
                                               type="button"
                                               onClick={() => handleOpenRestaurantFromChat(restId)}
@@ -1109,7 +1491,7 @@ export default function App() {
                                                 disabled={isAdding || Boolean(addingDishId)}
                                                 onClick={() => void handleQuickAddDish(dishId, dishName)}
                                                 title={`Add 1× ${dishName} (₹${dishPrice})`}
-                                                className="flex w-full items-center justify-between gap-1 rounded-lg bg-orange-50 border border-orange-200 px-2 py-1 text-[10px] font-bold text-orange-800 hover:bg-orange-100 transition disabled:opacity-50"
+                                                className="flex w-full items-center justify-between gap-1 rounded-lg bg-orange-50 border border-orange-200 px-2 py-1 text-[10px] font-bold text-orange-800 hover:bg-orange-100 transition active:scale-95 disabled:opacity-50"
                                               >
                                                 <span className="truncate">
                                                   {isAdding ? "Adding..." : `+ ${dishName}`}
@@ -1219,7 +1601,8 @@ export default function App() {
                             });
                             })()}
                           </div>
-                        </>
+                          </div>
+                        </div>
                       ) : (
                         msg.content
                       )}
@@ -1241,23 +1624,29 @@ export default function App() {
                 <button
                   type="button"
                   onClick={toggleVoice}
-                  title="Voice ordering"
-                  className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl border transition ${
+                  title={voiceActive ? "Stop listening" : "Speak your order (English / Hinglish)"}
+                  className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl border transition-all ${
                     voiceActive
-                      ? "border-red-500 bg-red-500 text-white animate-pulse"
-                      : "border-stone-200 bg-stone-50 text-stone-600 hover:bg-stone-100"
+                      ? "border-red-500 bg-gradient-to-br from-red-500 to-orange-500 text-white shadow-lg shadow-red-500/30"
+                      : "border-orange-200/80 bg-gradient-to-br from-orange-50 to-white text-orange-600 hover:border-orange-400 hover:shadow-sm"
                   }`}
                 >
-                  {voiceActive ? <MicOff className="h-4 w-4" /> : <Mic className="h-4 w-4" />}
+                  {voiceActive ? <VoiceWaveBars active speaking /> : <Mic className="h-4 w-4" />}
                 </button>
                 <input
                   value={input}
                   onChange={(e) => setInput(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Tab" && !input.trim() && activePlaceholder) {
+                      e.preventDefault();
+                      setInput(activePlaceholder);
+                    }
+                  }}
                   disabled={sending}
                   placeholder={
                     voiceActive
                       ? "Listening in English or Hinglish..."
-                      : "Ask Genie... e.g. 'spicy veg under ₹300, no peanuts' or 'make it two'"
+                      : `Ask Genie: "${activePlaceholder}" (Tab to use)`
                   }
                   className="h-11 flex-1 rounded-2xl border border-stone-200 bg-stone-50/70 px-4 text-sm outline-none transition focus:border-orange-500 focus:bg-white"
                 />
@@ -1273,18 +1662,19 @@ export default function App() {
             </div>
           </>
         )}
+        </div>
       </div>
 
       {/* ── Desktop Docked Right Cart ────────────────────────────────────── */}
       <aside className="hidden w-[300px] shrink-0 border-l border-stone-200/80 bg-white lg:flex lg:flex-col">
-        <CartPanelBody />
+        {cartPanelBody}
       </aside>
 
       {/* ── Mobile / Tablet Slide-Over Cart Drawer ───────────────────────── */}
       {cartDrawerOpen && (
-        <div className="fixed inset-0 z-50 flex justify-end bg-black/35 backdrop-blur-xs lg:hidden">
+        <div className="fixed inset-0 z-[80] flex justify-end bg-black/35 backdrop-blur-xs lg:hidden">
           <div className="h-full w-full max-w-[320px] bg-white shadow-2xl">
-            <CartPanelBody />
+            {cartPanelBody}
           </div>
         </div>
       )}
@@ -1311,7 +1701,7 @@ export default function App() {
 
       {/* ── Create Group Order Modal ─────────────────────────────────────── */}
       {showGroupModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4 backdrop-blur-sm">
+        <div className="fixed inset-0 z-[80] flex items-center justify-center bg-black/40 p-4 backdrop-blur-sm">
           <div className="w-full max-w-md rounded-2xl bg-white p-6 shadow-2xl">
             <div className="mb-3 flex items-center justify-between">
               <h3 className="text-lg font-extrabold text-stone-900">Start a Group Order</h3>
@@ -1350,6 +1740,8 @@ export default function App() {
           </div>
         </div>
       )}
+
+      <GenieReactionToast />
     </div>
   );
 }

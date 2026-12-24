@@ -31,3 +31,325 @@ body,
 .animate-pulse-soft {
   animation: pulse-soft 1.4s ease-in-out infinite;
 }
+
+@keyframes voice-eq {
+  0%, 100% { height: 4px; }
+  50% { height: 15px; }
+}
+.voice-eq-bar {
+  height: 6px;
+  animation: voice-eq 0.62s ease-in-out infinite;
+}
+
+@keyframes group-pop-in {
+  0% { opacity: 0; transform: scale(0.55) translateY(6px); }
+  70% { opacity: 1; transform: scale(1.08) translateY(-1px); }
+  100% { opacity: 1; transform: scale(1) translateY(0); }
+}
+.animate-group-pop {
+  animation: group-pop-in 0.36s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@keyframes group-slide-in {
+  0% { opacity: 0; transform: translateX(14px) scale(0.97); }
+  100% { opacity: 1; transform: translateX(0) scale(1); }
+}
+.animate-group-slide {
+  animation: group-slide-in 0.28s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+/* ── Cartoon Genie Mascot Animations ──────────────────────────────────────── */
+@keyframes genie-float {
+  0%, 100% { transform: translateY(0px); }
+  50% { transform: translateY(-4px); }
+}
+.genie-float { animation: genie-float 2.6s ease-in-out infinite; }
+
+@keyframes genie-bounce {
+  0%, 100% { transform: translateY(0) scale(1, 1); }
+  35% { transform: translateY(-7px) scale(0.96, 1.05); }
+  65% { transform: translateY(0) scale(1.06, 0.94); }
+}
+.genie-bounce { animation: genie-bounce 0.9s ease-in-out infinite; }
+
+@keyframes genie-wiggle {
+  0%, 100% { transform: rotate(0deg); }
+  25% { transform: rotate(-6deg); }
+  75% { transform: rotate(6deg); }
+}
+.genie-wiggle { animation: genie-wiggle 0.55s ease-in-out infinite; transform-origin: center; }
+
+@keyframes genie-shake {
+  0%, 100% { transform: translateX(0); }
+  20% { transform: translateX(-3px) rotate(-2deg); }
+  40% { transform: translateX(3px) rotate(2deg); }
+  60% { transform: translateX(-2px); }
+  80% { transform: translateX(2px); }
+}
+.genie-shake { animation: genie-shake 0.5s ease-in-out infinite; }
+
+@keyframes genie-blink {
+  0%, 92%, 100% { transform: scaleY(1); }
+  95% { transform: scaleY(0.12); }
+}
+.genie-blink { animation: genie-blink 3.8s ease-in-out infinite; transform-origin: center; transform-box: fill-box; }
+
+@keyframes genie-talk {
+  0%, 100% { transform: scaleY(0.45); }
+  50% { transform: scaleY(1.15); }
+}
+.genie-talk { animation: genie-talk 0.34s ease-in-out infinite; transform-origin: center; transform-box: fill-box; }
+
+@keyframes genie-wave {
+  0%, 100% { transform: rotate(0deg); }
+  50% { transform: rotate(-22deg); }
+}
+.genie-wave { animation: genie-wave 0.7s ease-in-out infinite; transform-origin: bottom center; transform-box: fill-box; }
+
+@keyframes genie-pulse-ring {
+  0% { transform: scale(0.85); opacity: 0.75; }
+  100% { transform: scale(1.25); opacity: 0; }
+}
+.genie-pulse-ring { animation: genie-pulse-ring 1.3s ease-out infinite; transform-origin: center; transform-box: fill-box; }
+
+@keyframes genie-steam {
+  0% { transform: translateY(0); opacity: 0.85; }
+  100% { transform: translateY(-10px); opacity: 0; }
+}
+.genie-steam { animation: genie-steam 1.2s ease-out infinite; }
+
+/* ── Warm Charcoal Dark Theme ─────────────────────────────────────────────── */
+html[data-theme="dark"] {
+  color-scheme: dark;
+}
+html[data-theme="dark"] body {
+  background-color: #11100e;
+  color: #f5f2ec;
+}
+html[data-theme="dark"] .bg-\[\#F8F5F0\],
+html[data-theme="dark"] .bg-\[\#f8f5f0\] {
+  background-color: #11100e !important;
+}
+html[data-theme="dark"] .bg-white,
+html[data-theme="dark"] .bg-white\/95,
+html[data-theme="dark"] .bg-white\/85,
+html[data-theme="dark"] .bg-white\/90 {
+  background-color: #1c1a17 !important;
+}
+html[data-theme="dark"] .bg-stone-50,
+html[data-theme="dark"] .bg-stone-50\/70,
+html[data-theme="dark"] .bg-stone-50\/50,
+html[data-theme="dark"] .bg-stone-100 {
+  background-color: #25221d !important;
+}
+html[data-theme="dark"] .bg-stone-200,
+html[data-theme="dark"] .bg-stone-200\/70 {
+  background-color: #322e28 !important;
+}
+html[data-theme="dark"] .border-stone-100,
+html[data-theme="dark"] .border-stone-200,
+html[data-theme="dark"] .border-stone-200\/80,
+html[data-theme="dark"] .border-stone-200\/70,
+html[data-theme="dark"] .border-stone-300 {
+  border-color: #322e28 !important;
+}
+html[data-theme="dark"] .text-stone-900,
+html[data-theme="dark"] .text-\[\#1C1917\] {
+  color: #f5f2ec !important;
+}
+html[data-theme="dark"] .text-stone-800,
+html[data-theme="dark"] .text-stone-700 {
+  color: #e4ddd3 !important;
+}
+html[data-theme="dark"] .text-stone-600,
+html[data-theme="dark"] .text-stone-500 {
+  color: #b4aba0 !important;
+}
+html[data-theme="dark"] .text-stone-400 {
+  color: #8f867b !important;
+}
+html[data-theme="dark"] .hover\:bg-stone-50:hover,
+html[data-theme="dark"] .hover\:bg-stone-100:hover {
+  background-color: #2c2823 !important;
+}
+html[data-theme="dark"] .bg-orange-50,
+html[data-theme="dark"] .bg-orange-50\/80 {
+  background-color: rgba(234, 88, 12, 0.16) !important;
+}
+html[data-theme="dark"] .bg-emerald-50,
+html[data-theme="dark"] .bg-emerald-50\/60 {
+  background-color: rgba(16, 185, 129, 0.14) !important;
+}
+html[data-theme="dark"] .text-emerald-800,
+html[data-theme="dark"] .text-emerald-700 {
+  color: #6ee7b7 !important;
+}
+html[data-theme="dark"] .bg-amber-50 {
+  background-color: rgba(245, 158, 11, 0.14) !important;
+}
+html[data-theme="dark"] .text-amber-900,
+html[data-theme="dark"] .text-amber-800 {
+  color: #fcd34d !important;
+}
+html[data-theme="dark"] .bg-red-50,
+html[data-theme="dark"] .bg-red-50\/40,
+html[data-theme="dark"] .bg-red-50\/50,
+html[data-theme="dark"] .bg-red-50\/60 {
+  background-color: rgba(127, 29, 29, 0.28) !important;
+}
+html[data-theme="dark"] .border-red-100,
+html[data-theme="dark"] .border-red-200,
+html[data-theme="dark"] .border-red-300 {
+  border-color: rgba(248, 113, 113, 0.35) !important;
+}
+html[data-theme="dark"] .text-red-700,
+html[data-theme="dark"] .text-red-800,
+html[data-theme="dark"] .text-red-600 {
+  color: #fca5a5 !important;
+}
+html[data-theme="dark"] .bg-orange-100,
+html[data-theme="dark"] .bg-orange-50\/60,
+html[data-theme="dark"] .bg-orange-50\/70 {
+  background-color: rgba(234, 88, 12, 0.22) !important;
+}
+html[data-theme="dark"] .border-orange-100,
+html[data-theme="dark"] .border-orange-200,
+html[data-theme="dark"] .border-orange-200\/80,
+html[data-theme="dark"] .border-orange-200\/90 {
+  border-color: rgba(251, 146, 60, 0.35) !important;
+}
+html[data-theme="dark"] .text-orange-700,
+html[data-theme="dark"] .text-orange-800 {
+  color: #fdba74 !important;
+}
+html[data-theme="dark"] .bg-emerald-100 {
+  background-color: rgba(16, 185, 129, 0.2) !important;
+}
+html[data-theme="dark"] .border-emerald-200,
+html[data-theme="dark"] .border-emerald-200\/80 {
+  border-color: rgba(52, 211, 153, 0.32) !important;
+}
+html[data-theme="dark"] .text-emerald-900,
+html[data-theme="dark"] .text-emerald-900\/80 {
+  color: #a7f3d0 !important;
+}
+html[data-theme="dark"] .bg-amber-50\/70,
+html[data-theme="dark"] .bg-amber-100 {
+  background-color: rgba(245, 158, 11, 0.16) !important;
+}
+html[data-theme="dark"] .border-amber-200,
+html[data-theme="dark"] .border-amber-200\/80 {
+  border-color: rgba(251, 191, 36, 0.32) !important;
+}
+html[data-theme="dark"] .bg-indigo-50,
+html[data-theme="dark"] .bg-indigo-50\/60,
+html[data-theme="dark"] .bg-indigo-100 {
+  background-color: rgba(99, 102, 241, 0.18) !important;
+}
+html[data-theme="dark"] .border-indigo-200,
+html[data-theme="dark"] .border-indigo-200\/80 {
+  border-color: rgba(129, 140, 248, 0.32) !important;
+}
+html[data-theme="dark"] .text-indigo-800,
+html[data-theme="dark"] .text-indigo-700,
+html[data-theme="dark"] .text-indigo-900 {
+  color: #c7d2fe !important;
+}
+html[data-theme="dark"] .bg-stone-50\/60,
+html[data-theme="dark"] .bg-stone-50\/80 {
+  background-color: #211e1a !important;
+}
+html[data-theme="dark"] .bg-gradient-to-r.from-orange-50,
+html[data-theme="dark"] .from-orange-50 {
+  --tw-gradient-from: rgba(234, 88, 12, 0.18) !important;
+  --tw-gradient-stops: var(--tw-gradient-from), var(--tw-gradient-to) !important;
+}
+html[data-theme="dark"] .via-amber-50\/70,
+html[data-theme="dark"] .via-amber-50\/60 {
+  --tw-gradient-stops: var(--tw-gradient-from), rgba(245, 158, 11, 0.12), var(--tw-gradient-to) !important;
+}
+html[data-theme="dark"] .to-white {
+  --tw-gradient-to: #1c1a17 !important;
+}
+html[data-theme="dark"] .bg-stone-900 {
+  background-color: #2e2a24 !important;
+  color: #f5f2ec !important;
+}
+html[data-theme="dark"] input,
+html[data-theme="dark"] textarea,
+html[data-theme="dark"] select {
+  color: #f5f2ec;
+}
+html[data-theme="dark"] option {
+  background-color: #1c1a17;
+  color: #f5f2ec;
+}
+html[data-theme="dark"] ::-webkit-scrollbar-thumb {
+  background: rgba(245, 242, 236, 0.18);
+}
+
+/* ── Dish add pop-burst micro animation ───────────────────────────────────── */
+@keyframes add-burst-float {
+  0% { opacity: 0; transform: translate(-50%, 6px) scale(0.6); }
+  25% { opacity: 1; transform: translate(-50%, -10px) scale(1.12); }
+  100% { opacity: 0; transform: translate(-50%, -32px) scale(0.9); }
+}
+.animate-add-burst {
+  animation: add-burst-float 0.85s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+/* ── Special dish hover shimmer sweep & floating location pin ─────────────── */
+.dish-sheen {
+  position: absolute;
+  inset: 0;
+  z-index: 5;
+  background: linear-gradient(110deg, transparent 30%, rgba(255, 255, 255, 0.38) 50%, transparent 70%);
+  transform: translateX(-120%);
+  transition: transform 0.65s ease;
+}
+html[data-theme="dark"] .dish-sheen {
+  background: linear-gradient(110deg, transparent 30%, rgba(251, 146, 60, 0.16) 50%, transparent 70%);
+}
+.dish-magic-card:hover .dish-sheen {
+  transform: translateX(120%);
+}
+@keyframes pin-float-anim {
+  0%, 100% { transform: translateY(0px); }
+  50% { transform: translateY(-2.5px); }
+}
+.pin-float {
+  animation: pin-float-anim 1.9s ease-in-out infinite;
+}
+
+/* ── Smooth page & sidebar navigation choreography ────────────────────────── */
+@keyframes page-enter-anim {
+  0% {
+    opacity: 0;
+    transform: translateY(10px) scale(0.992);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+.page-enter {
+  animation: page-enter-anim 0.28s cubic-bezier(0.22, 1, 0.36, 1) backwards;
+}
+
+@keyframes nav-pill-grow {
+  0% { transform: scaleY(0.2); opacity: 0; }
+  100% { transform: scaleY(1); opacity: 1; }
+}
+.nav-pill-bar {
+  animation: nav-pill-grow 0.24s cubic-bezier(0.22, 1, 0.36, 1) both;
+  transform-origin: center;
+}
+
+@keyframes nav-icon-pop-anim {
+  0% { transform: scale(0.8) rotate(-8deg); }
+  60% { transform: scale(1.22) rotate(4deg); }
+  100% { transform: scale(1.1) rotate(0deg); }
+}
+.nav-icon-pop {
+  animation: nav-icon-pop-anim 0.32s cubic-bezier(0.22, 1, 0.36, 1) both;
+}

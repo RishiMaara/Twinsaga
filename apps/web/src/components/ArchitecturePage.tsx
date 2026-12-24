@@ -1,13 +1,14 @@
 import React, { useEffect, useState } from "react";
 import { Activity, ArrowRight, Cpu, Database, Lock, RefreshCw, ShieldAlert, ShieldCheck, Wrench } from "lucide-react";
 import { api } from "../api";
+import { GenieWalkthrough } from "./GenieWalkthrough";
 
 type ArchSnapshot = Awaited<ReturnType<typeof api.getArchitecture>>;
 
 const PIPELINE = [
   { label: "Client Layer", sub: "Genie UI • Claude • Cursor • Eval", tone: "bg-stone-900 text-white" },
   { label: "Auth & Rate Guard", sub: "HMAC Token • 240/m Window • X-Request-Id", tone: "bg-orange-50 text-orange-900 border-orange-200" },
-  { label: "MCP /mcp", sub: "Streamable HTTP • 12 Typed Tools", tone: "bg-indigo-50 text-indigo-900 border-indigo-200" },
+  { label: "MCP /mcp", sub: "Streamable HTTP • 13 Typed Tools", tone: "bg-indigo-50 text-indigo-900 border-indigo-200" },
   { label: "Policy Engine", sub: "Diet • Allergens • Sanitizer • HV Gate", tone: "bg-emerald-50 text-emerald-900 border-emerald-200" },
   { label: "Atomic TX & SSE", sub: "SHA-256 Cart Hash • Single-Use CFM • Events", tone: "bg-amber-50 text-amber-900 border-amber-200" },
 ];
@@ -15,12 +16,16 @@ const PIPELINE = [
 export const ArchitecturePage: React.FC = () => {
   const [data, setData] = useState<ArchSnapshot | null>(null);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
   const [selectedTool, setSelectedTool] = useState<string>("place_order");
 
   const load = async () => {
     setLoading(true);
     try {
       setData(await api.getArchitecture());
+      setError(null);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Could not load telemetry.");
     } finally {
       setLoading(false);
     }
@@ -34,8 +39,8 @@ export const ArchitecturePage: React.FC = () => {
 
   if (!data) {
     return (
-      <div className="flex-1 p-10 text-center text-sm text-stone-400">
-        Loading live architecture telemetry...
+      <div className="flex-1 p-10 text-center text-sm text-stone-500">
+        {error ? `Failed to load architecture telemetry: ${error}` : "Loading live architecture telemetry..."}
       </div>
     );
   }
@@ -53,10 +58,10 @@ export const ArchitecturePage: React.FC = () => {
               Live System Console
             </div>
             <h1 className="text-2xl font-extrabold tracking-tight text-stone-900">
-              Architecture & Guardrail Telemetry
+              How Twiggy Works
             </h1>
-            <p className="text-sm text-stone-500">
-              Real-time view of Twiggy&apos;s multi-layer MCP pipeline, atomic checkout invariants, and neutralized threats.
+            <p className="text-xs text-stone-500">
+              Step-by-step Genie tour + live MCP telemetry.
             </p>
           </div>
           <button
@@ -67,6 +72,15 @@ export const ArchitecturePage: React.FC = () => {
             Refresh
           </button>
         </div>
+
+        {error && (
+          <div className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-2 text-xs font-semibold text-amber-900">
+            Live refresh warning: {error}
+          </div>
+        )}
+
+        {/* Interactive Non-Techy + Deep-Tech Genie Guided Walkthrough */}
+        <GenieWalkthrough />
 
         {/* Visual Request Pipeline */}
         <section className="rounded-2xl border border-stone-200/80 bg-white p-5 shadow-sm">
@@ -193,6 +207,29 @@ export const ArchitecturePage: React.FC = () => {
                 </div>
               </div>
             </div>
+
+            {data.runtime.geminiKeyPool && data.runtime.geminiKeyPool.length > 0 && (
+              <div className="mt-3 rounded-xl border border-stone-200/70 bg-stone-50/70 p-3">
+                <div className="mb-2 text-[10.5px] font-bold uppercase tracking-wider text-stone-500">
+                  Gemini Round-Robin Key Pool ({data.runtime.geminiKeyPool.length} keys)
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  {data.runtime.geminiKeyPool.map((k) => (
+                    <span
+                      key={k.id}
+                      className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 font-mono text-[10.5px] font-semibold ${
+                        k.status === "healthy"
+                          ? "border-emerald-200 bg-emerald-50 text-emerald-800"
+                          : "border-amber-200 bg-amber-50 text-amber-800"
+                      }`}
+                    >
+                      <span className={`h-1.5 w-1.5 rounded-full ${k.status === "healthy" ? "bg-emerald-500" : "bg-amber-500"}`} />
+                      {k.id}: {k.masked} ({k.status === "healthy" ? `${k.totalSuccesses} ok` : `cooldown ${k.cooldownRemainingSec}s`})
+                    </span>
+                  ))}
+                </div>
+              </div>
+            )}
           </section>
 
           {/* Live Security & MCP Audit Feed */}

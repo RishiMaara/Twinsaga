@@ -1,6 +1,8 @@
 import React, { useEffect, useState } from "react";
 import { Check, MapPin, Save, ShieldCheck, Sparkles, User, Wallet } from "lucide-react";
 import { api } from "../api";
+import { CharacterAvatar, GROUP_AVATARS, getUserAvatarId, resolveAvatar, setUserAvatarId } from "../lib/avatars";
+import { triggerGenieReaction, GenieMascot } from "./GenieMascot";
 import type { Diet, UserProfile } from "../types";
 
 const CITIES: Array<{ name: string; defaultAddress: string }> = [
@@ -41,6 +43,7 @@ export const ProfilePage: React.FC<{
   const [diet, setDiet] = useState<Diet>(user.diet);
   const [allergens, setAllergens] = useState<string[]>(user.allergens);
   const [budget, setBudget] = useState(user.defaultBudgetInr);
+  const [avatarId, setAvatarId] = useState<string>(() => getUserAvatarId(user.id, user.name));
   const [saving, setSaving] = useState(false);
   const [savedToast, setSavedToast] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -53,6 +56,7 @@ export const ProfilePage: React.FC<{
     blockedByAllergen: number;
   } | null>(null);
 
+  const allergensKey = [...user.allergens].sort().join(",");
   useEffect(() => {
     setName(user.name);
     setCity(user.city);
@@ -60,7 +64,27 @@ export const ProfilePage: React.FC<{
     setDiet(user.diet);
     setAllergens(user.allergens);
     setBudget(user.defaultBudgetInr);
-  }, [user]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [user.id, user.name, user.city, user.addressText, user.diet, user.defaultBudgetInr, allergensKey]);
+
+  const changedFields: string[] = [];
+  if (name.trim() !== user.name.trim()) changedFields.push("Name");
+  if (city !== user.city) changedFields.push(`City (${city})`);
+  if (addressText.trim() !== user.addressText.trim()) changedFields.push("Address");
+  if (diet !== user.diet) changedFields.push(`Diet (${diet})`);
+  if ([...allergens].sort().join(",") !== allergensKey) changedFields.push(`Allergens (${allergens.length})`);
+  if (Math.round(Number(budget) || 0) !== user.defaultBudgetInr) changedFields.push(`Budget (₹${budget})`);
+  const isDirty = changedFields.length > 0;
+
+  const handleReset = () => {
+    setError(null);
+    setName(user.name);
+    setCity(user.city);
+    setAddressText(user.addressText);
+    setDiet(user.diet);
+    setAllergens(user.allergens);
+    setBudget(user.defaultBudgetInr);
+  };
 
   useEffect(() => {
     let cancelled = false;
@@ -106,13 +130,17 @@ export const ProfilePage: React.FC<{
         addressText: addressText.trim(),
         diet,
         allergens,
-        defaultBudgetInr: Math.max(100, Math.round(budget)),
+        defaultBudgetInr: Math.max(100, Math.round(Number(budget) || 500)),
       });
       await onSaved(res.user);
+      setName(res.user.name);
       setSavedToast(true);
-      setTimeout(() => setSavedToast(false), 2600);
+      triggerGenieReaction("Profile & safety rules saved!", "celebrate");
+      setTimeout(() => setSavedToast(false), 3000);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not save profile.");
+      const msg = err instanceof Error ? err.message : "Could not save profile.";
+      setError(msg);
+      triggerGenieReaction(msg, "sad");
     } finally {
       setSaving(false);
     }
@@ -125,22 +153,32 @@ export const ProfilePage: React.FC<{
     <div className="flex-1 overflow-y-auto px-4 py-6 md:px-8">
       <div className="mx-auto max-w-4xl space-y-6">
         <div className="flex flex-wrap items-end justify-between gap-4">
-          <div>
-            <div className="mb-1 inline-flex items-center gap-1.5 rounded-full bg-orange-100 px-2.5 py-0.5 text-[11px] font-bold uppercase tracking-wide text-orange-700">
-              <User className="h-3 w-3" />
-              Account & Safety Engine
+          <div className="flex items-center gap-3.5">
+            <GenieMascot mood={isDirty ? "detective" : savedToast ? "celebrate" : "greeting"} size={56} showBadge />
+            <div>
+              <div className="mb-1 inline-flex items-center gap-1.5 rounded-full bg-orange-100 px-2.5 py-0.5 text-[11px] font-bold uppercase tracking-wide text-orange-700">
+                <User className="h-3 w-3" />
+                Account & Safety Engine
+              </div>
+              <h1 className="text-2xl font-extrabold tracking-tight text-stone-900">Your Profile</h1>
+              <p className="text-sm text-stone-500">
+                Changes sync instantly to the Commerce API, MCP server, and Genie guardrails.
+              </p>
             </div>
-            <h1 className="text-2xl font-extrabold tracking-tight text-stone-900">Your Profile</h1>
-            <p className="text-sm text-stone-500">
-              Changes sync instantly to the Commerce API, MCP server, and Genie guardrails.
-            </p>
           </div>
-          {savedToast && (
-            <div className="inline-flex items-center gap-1.5 rounded-full border border-emerald-200 bg-emerald-50 px-3.5 py-1.5 text-xs font-bold text-emerald-800 shadow-sm">
-              <Check className="h-4 w-4 text-emerald-600" />
-              Profile & safety rules saved!
-            </div>
-          )}
+          <div className="flex items-center gap-2">
+            {isDirty && !savedToast && (
+              <span className="rounded-full border border-amber-200 bg-amber-50 px-3 py-1 text-xs font-bold text-amber-800">
+                Unsaved changes
+              </span>
+            )}
+            {savedToast && (
+              <div className="inline-flex items-center gap-1.5 rounded-full border border-emerald-200 bg-emerald-50 px-3.5 py-1.5 text-xs font-bold text-emerald-800 shadow-sm">
+                <Check className="h-4 w-4 text-emerald-600" />
+                Profile &amp; safety rules saved!
+              </div>
+            )}
+          </div>
         </div>
 
         <form onSubmit={handleSave} className="grid gap-6 lg:grid-cols-3">
@@ -151,6 +189,46 @@ export const ProfilePage: React.FC<{
               <div className="mb-4 flex items-center gap-2 text-sm font-bold text-stone-900">
                 <MapPin className="h-4 w-4 text-orange-500" />
                 Identity & Delivery Address
+              </div>
+
+              {/* Illustrated Avatar Picker (synced with sidebar profile!) */}
+              <div className="mb-5 rounded-xl border border-stone-200/80 bg-stone-50/70 p-3.5">
+                <div className="mb-2.5 flex items-center gap-3">
+                  <CharacterAvatar avatar={resolveAvatar(name || user.name, avatarId)} name={name || user.name} sizeClass="h-12 w-12 shrink-0" />
+                  <div>
+                    <div className="text-xs font-extrabold text-stone-900">Your Profile Avatar</div>
+                    <div className="text-[11px] text-stone-500">
+                      Pick one of 10 illustrated characters for your sidebar &amp; chats.
+                    </div>
+                  </div>
+                </div>
+                <div className="grid grid-cols-5 gap-2 sm:grid-cols-10">
+                  {GROUP_AVATARS.map((av) => {
+                    const selected = av.id === avatarId;
+                    return (
+                      <button
+                        key={av.id}
+                        type="button"
+                        onClick={() => {
+                          setAvatarId(av.id);
+                          setUserAvatarId(user.id, av.id);
+                          triggerGenieReaction(`Looking sharp as ${av.label}!`, "celebrate");
+                        }}
+                        title={av.label}
+                        className={`flex flex-col items-center justify-center gap-1 rounded-xl border px-1 py-1.5 transition ${
+                          selected
+                            ? "border-orange-500 bg-orange-50 shadow-sm ring-1 ring-orange-400"
+                            : "border-transparent bg-white hover:border-stone-200 hover:bg-stone-50"
+                        }`}
+                      >
+                        <CharacterAvatar avatar={av} name={av.label} sizeClass="h-8 w-8 shrink-0" />
+                        <span className="text-[9.5px] font-bold leading-none text-stone-600">
+                          {av.label}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
               </div>
 
               <div className="grid gap-4 sm:grid-cols-2">
@@ -364,20 +442,81 @@ export const ProfilePage: React.FC<{
                 <div className="mt-4 text-xs text-stone-400">Calculating catalog safety...</div>
               )}
 
-              {error && (
-                <div className="mt-4 rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-xs font-medium text-red-700">
-                  {error}
-                </div>
-              )}
+              <p className="mt-4 rounded-xl bg-stone-50 px-3 py-2 text-[11px] text-stone-500 border border-stone-100">
+                Edit any field on the left, then click <strong>Save &amp; Apply</strong> in the bottom bar.
+              </p>
+            </div>
+          </div>
 
-              <button
-                type="submit"
-                disabled={saving}
-                className="mt-5 flex w-full items-center justify-center gap-2 rounded-xl bg-orange-600 py-3 text-sm font-bold text-white shadow-md shadow-orange-600/20 transition hover:bg-orange-700 disabled:opacity-50"
-              >
-                <Save className="h-4 w-4" />
-                {saving ? "Saving..." : "Save Profile Changes"}
-              </button>
+          {/* Single Floating Sticky Bottom Save Bar */}
+          <div className="sticky bottom-3 z-20 lg:col-span-3">
+            <div
+              className={`flex flex-wrap items-center justify-between gap-3 rounded-2xl border px-4 py-3 transition-all duration-200 ${
+                error
+                  ? "border-red-300 bg-red-50/95 text-red-900 shadow-lg backdrop-blur"
+                  : isDirty
+                    ? "border-stone-800 bg-stone-900/95 text-white shadow-2xl backdrop-blur"
+                    : savedToast
+                      ? "border-emerald-200 bg-emerald-50/95 text-emerald-900 shadow-lg backdrop-blur"
+                      : "border-stone-200/80 bg-white/90 text-stone-500 shadow-sm backdrop-blur"
+              }`}
+            >
+              <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2 text-xs">
+                {error ? (
+                  <span className="font-semibold text-red-700">⚠ {error}</span>
+                ) : isDirty ? (
+                  <>
+                    <span className="font-bold text-orange-300">Unsaved:</span>
+                    {changedFields.map((label) => (
+                      <span
+                        key={label}
+                        className="rounded-full bg-white/10 px-2.5 py-0.5 text-[11px] font-semibold text-stone-100"
+                      >
+                        {label}
+                      </span>
+                    ))}
+                  </>
+                ) : savedToast ? (
+                  <span className="inline-flex items-center gap-1.5 font-bold">
+                    <Check className="h-4 w-4 text-emerald-600" />
+                    Profile &amp; safety rules saved and synced!
+                  </span>
+                ) : (
+                  <span className="inline-flex items-center gap-1.5 font-medium">
+                    <span className="h-2 w-2 rounded-full bg-emerald-500" />
+                    All profile changes synced
+                  </span>
+                )}
+              </div>
+
+              <div className="flex shrink-0 items-center gap-2">
+                {isDirty && (
+                  <button
+                    type="button"
+                    disabled={saving}
+                    onClick={handleReset}
+                    className={`rounded-xl border px-3.5 py-2 text-xs font-semibold transition disabled:opacity-50 ${
+                      error
+                        ? "border-red-200 bg-white text-red-700 hover:bg-red-100"
+                        : "border-white/15 bg-white/10 text-stone-200 hover:bg-white/20"
+                    }`}
+                  >
+                    Reset
+                  </button>
+                )}
+                <button
+                  type="submit"
+                  disabled={saving || !isDirty}
+                  className={`inline-flex items-center gap-1.5 rounded-xl px-5 py-2 text-xs font-extrabold transition disabled:opacity-45 ${
+                    isDirty
+                      ? "bg-gradient-to-r from-orange-500 to-amber-500 text-white shadow-lg shadow-orange-500/30 hover:from-orange-600 hover:to-amber-600"
+                      : "bg-stone-200 text-stone-500"
+                  }`}
+                >
+                  <Save className="h-3.5 w-3.5" />
+                  {saving ? "Saving..." : isDirty ? "Save & Apply" : "Saved"}
+                </button>
+              </div>
             </div>
           </div>
         </form>

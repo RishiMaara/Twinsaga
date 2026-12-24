@@ -1,21 +1,45 @@
-import React, { useEffect, useState } from "react";
-import { ArrowLeft, Copy, Check, ShieldCheck, Users, Plus } from "lucide-react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
+import { ArrowLeft, Check, ChevronDown, Copy, MessageSquare, Minus, Plus, Send, ShieldCheck, Sparkles, Trash2, Users } from "lucide-react";
 import { api } from "../api";
+import { FoodImage, getDishImageUrl, getRestaurantImageUrl } from "../lib/foodImages";
+import { CharacterAvatar, GROUP_AVATARS, resolveAvatar, type GroupAvatarOption } from "../lib/avatars";
+import { GenieMascot, type GenieMood } from "./GenieMascot";
+import { RichText } from "./RichText";
+
+interface GroupChatMsg {
+  id: string;
+  senderRole: "USER" | "GENIE";
+  senderName: string;
+  avatarId?: string | null;
+  mood?: string | null;
+  body: string;
+  createdAt: string;
+}
+
+interface GroupItem {
+  id: string;
+  participantName: string;
+  participantDiet: string;
+  avatarId?: string | null;
+  dishName: string;
+  unitPriceInr: number;
+  quantity: number;
+  lineTotalInr: number;
+}
 
 interface GroupRoom {
   code: string;
   title: string;
   status: string;
-  restaurant: { id: string; name: string; city: string; area: string; rating: number };
-  items: Array<{
+  restaurant: {
     id: string;
-    participantName: string;
-    participantDiet: string;
-    dishName: string;
-    unitPriceInr: number;
-    quantity: number;
-    lineTotalInr: number;
-  }>;
+    name: string;
+    city: string;
+    area: string;
+    rating: number;
+    cuisineTags?: string[];
+  };
+  items: GroupItem[];
   subtotal: number;
   deliveryFee: number;
   taxes: number;
@@ -41,48 +65,271 @@ export const GroupOrderView: React.FC<{
       blockedReason: string | null;
     }>
   >([]);
-  const [name, setName] = useState("");
+  const [name, setName] = useState(() => {
+    try {
+      return localStorage.getItem("twiggy_group_name") ?? "";
+    } catch {
+      return "";
+    }
+  });
   const [diet, setDiet] = useState("veg");
   const [allergens, setAllergens] = useState("");
-  const [error, setError] = useState<string | null>(null);
-  const [success, setSuccess] = useState<string | null>(null);
-  const [copied, setCopied] = useState(false);
-
-  const load = async () => {
+  const [selectedAvatarId, setSelectedAvatarId] = useState<string>(() => {
     try {
-      const data = (await api.getGroupOrder(code)) as unknown as GroupRoom;
-      setRoom(data);
-    } catch (e) {
-      setError(e instanceof Error ? e.message : "Failed to load group order");
-    }
-  };
-
-  const loadMenu = async () => {
-    try {
-      const menu = await api.getGroupOrderMenu(code, diet, allergens);
-      setDishes(menu.dishes);
+      const saved = localStorage.getItem("twiggy_group_avatar_v1");
+      if (saved && GROUP_AVATARS.some((a) => a.id === saved)) return saved;
     } catch {
-      // handled by load() error state
+      // ignore
     }
+    return GROUP_AVATARS[0].id;
+  });
+  const [error, setError] = useState<string | null>(null);
+  const [liveToast, setLiveToast] = useState<string | null>(null);
+  const [liveConnected, setLiveConnected] = useState(false);
+  const [busyItemId, setBusyItemId] = useState<string | null>(null);
+  const [copied, setCopied] = useState(false);
+  const [chatMsgs, setChatMsgs] = useState<GroupChatMsg[]>([]);
+  const [chatInput, setChatInput] = useState("");
+  const [chatSending, setChatSending] = useState(false);
+  const [askGenieMode, setAskGenieMode] = useState(true);
+  const chatScrollRef = useRef<HTMLDivElement | null>(null);
+  const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const showLiveToast = (msg: string) => {
+    setLiveToast(msg);
+    if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+    toastTimerRef.current = setTimeout(() => setLiveToast(null), 2800);
   };
 
   useEffect(() => {
-    void load();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    try {
+      if (name.trim()) localStorage.setItem("twiggy_group_name", name.trim());
+    } catch {
+      // ignore
+    }
+  }, [name]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem("twiggy_group_avatar_v1", selectedAvatarId);
+    } catch {
+      // ignore
+    }
+  }, [selectedAvatarId]);
+
+  // Real-time SSE sync + automatic 3s polling fallback if SSE drops (e.g. serverless hosts!)
+  useEffect(() => {
+    let cancelled = false;
+    let pollTimer: ReturnType<typeof setInterval> | null = null;
+
+    const loadRoomOnce = async () => {
+      try {
+        const [data, chatData] = await Promise.all([
+          api.getGroupOrder(code) as Promise<unknown>,
+          api.getGroupChat(code).catch(() => ({ messages: [] })),
+        ]);
+        if (!cancelled) {
+          setRoom(data as GroupRoom);
+          if (chatData.messages.length > 0 || chatMsgs.length === 0) {
+            setChatMsgs(chatData.messages);
+          }
+        }
+      } catch (e) {
+        if (!cancelled) setError(e instanceof Error ? e.message : "Failed to load group order");
+      }
+    };
+
+    const startPolling = () => {
+      if (pollTimer || cancelled) return;
+      pollTimer = setInterval(() => {
+        void loadRoomOnce();
+      }, 3000);
+    };
+
+    const stopPolling = () => {
+      if (pollTimer) {
+        clearInterval(pollTimer);
+        pollTimer = null;
+      }
+    };
+
+    void loadRoomOnce();
+
+    const es = new EventSource(`/api/group-orders/${encodeURIComponent(code)}/stream`);
+
+    es.onopen = () => {
+      if (cancelled) return;
+      setLiveConnected(true);
+      stopPolling();
+    };
+
+    es.addEventListener("snapshot", (e) => {
+      try {
+        const snap = JSON.parse((e as MessageEvent).data) as GroupRoom;
+        if (cancelled) return;
+        setLiveConnected(true);
+        stopPolling();
+        setRoom(snap);
+      } catch {
+        // ignore
+      }
+    });
+
+    es.addEventListener("update", (e) => {
+      try {
+        const ev = JSON.parse((e as MessageEvent).data) as {
+          action: "item_added" | "item_updated" | "item_removed";
+          actor: string;
+          dishName: string;
+          room: GroupRoom;
+        };
+        if (cancelled) return;
+        setLiveConnected(true);
+        stopPolling();
+        setRoom(ev.room);
+        const verb =
+          ev.action === "item_added"
+            ? "added"
+            : ev.action === "item_removed"
+              ? "removed"
+              : "updated";
+        showLiveToast(`${ev.actor} ${verb} ${ev.dishName}`);
+      } catch {
+        // ignore
+      }
+    });
+
+    es.addEventListener("chat", (e) => {
+      try {
+        const msg = JSON.parse((e as MessageEvent).data) as GroupChatMsg;
+        if (cancelled) return;
+        setChatMsgs((prev) => (prev.some((m) => m.id === msg.id) ? prev : [...prev, msg]));
+      } catch {
+        // ignore
+      }
+    });
+
+    es.onerror = () => {
+      if (cancelled) return;
+      setLiveConnected(false);
+      startPolling();
+    };
+
+    return () => {
+      cancelled = true;
+      stopPolling();
+      es.close();
+      if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+    };
   }, [code]);
 
   useEffect(() => {
-    void loadMenu();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    let cancelled = false;
+    api
+      .getGroupOrderMenu(code, diet, allergens)
+      .then((menu) => {
+        if (!cancelled) setDishes(menu.dishes);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
   }, [code, diet, allergens]);
+
+  const { participants, avatarByPerson } = useMemo(() => {
+    const map = new Map<string, { name: string; diet: string; qty: number; avatar: GroupAvatarOption }>();
+    const usedIds = new Set<string>();
+    const pickUnique = (explicit?: string | null, personName = "") => {
+      if (explicit) {
+        const found = GROUP_AVATARS.find((a) => a.id === explicit);
+        if (found) {
+          usedIds.add(found.id);
+          return found;
+        }
+      }
+      // Pick first unused avatar deterministically so two people in the room never collide!
+      const candidate = resolveAvatar(personName);
+      if (!usedIds.has(candidate.id)) {
+        usedIds.add(candidate.id);
+        return candidate;
+      }
+      const free = GROUP_AVATARS.find((a) => !usedIds.has(a.id)) ?? candidate;
+      usedIds.add(free.id);
+      return free;
+    };
+    for (const it of room?.items ?? []) {
+      const key = it.participantName.trim().toLowerCase();
+      const existing = map.get(key);
+      if (existing) {
+        existing.qty += it.quantity;
+        if (it.avatarId) {
+          const found = GROUP_AVATARS.find((a) => a.id === it.avatarId);
+          if (found) existing.avatar = found;
+        }
+      } else {
+        map.set(key, {
+          name: it.participantName.trim(),
+          diet: it.participantDiet,
+          qty: it.quantity,
+          avatar: pickUnique(it.avatarId, it.participantName),
+        });
+      }
+    }
+    const lookup = new Map<string, GroupAvatarOption>();
+    for (const [k, v] of map.entries()) lookup.set(k, v.avatar);
+    return { participants: [...map.values()], avatarByPerson: lookup };
+  }, [room?.items]);
+
+  const totalQty = (room?.items ?? []).reduce((s, it) => s + it.quantity, 0);
+
+  useEffect(() => {
+    requestAnimationFrame(() => {
+      chatScrollRef.current?.scrollTo({ top: chatScrollRef.current.scrollHeight, behavior: "smooth" });
+    });
+  }, [chatMsgs]);
+
+  const latestGenieMood: GenieMood = (() => {
+    if (chatSending) return "thinking";
+    const lastG = [...chatMsgs].reverse().find((m) => m.senderRole === "GENIE" && m.mood);
+    return (lastG?.mood as GenieMood) || "greeting";
+  })();
+
+  const handleSendChat = async (overrideText?: string, forceGenie?: boolean) => {
+    const text = (overrideText ?? chatInput).trim();
+    if (!text || chatSending) return;
+    setError(null);
+    const sender = name.trim() || "Guest";
+    setChatSending(true);
+    setChatInput("");
+    try {
+      const res = await api.sendGroupChat(code, {
+        senderName: sender,
+        avatarId: selectedAvatarId,
+        message: text,
+        askGenie: forceGenie ?? askGenieMode,
+      });
+      setChatMsgs((prev) => {
+        const next = prev.some((m) => m.id === res.message.id) ? prev : [...prev, res.message];
+        if (res.genieReply && !next.some((m) => m.id === res.genieReply!.id)) {
+          return [...next, res.genieReply];
+        }
+        return next;
+      });
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Could not send message");
+      setChatInput(text);
+    } finally {
+      setChatSending(false);
+    }
+  };
 
   const handleAdd = async (dishId: string) => {
     setError(null);
-    setSuccess(null);
     if (!name.trim()) {
       setError("Enter your name before adding a dish.");
       return;
     }
+    setBusyItemId(dishId);
     try {
       const updated = (await api.addGroupItem(code, {
         participantName: name.trim(),
@@ -91,13 +338,43 @@ export const GroupOrderView: React.FC<{
           .split(",")
           .map((s) => s.trim())
           .filter(Boolean),
+        avatarId: selectedAvatarId,
         dishId,
         quantity: 1,
       })) as unknown as GroupRoom;
       setRoom(updated);
-      setSuccess("Added safely to the shared cart!");
+      showLiveToast("Added safely to the shared bag!");
     } catch (e) {
       setError(e instanceof Error ? e.message : "Dish blocked by safety rules");
+    } finally {
+      setBusyItemId(null);
+    }
+  };
+
+  const handleUpdateQty = async (itemId: string, nextQty: number) => {
+    setError(null);
+    setBusyItemId(itemId);
+    try {
+      const updated = (await api.updateGroupItem(code, itemId, nextQty)) as unknown as GroupRoom;
+      setRoom(updated);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Could not update item");
+    } finally {
+      setBusyItemId(null);
+    }
+  };
+
+  const handleRemove = async (itemId: string, dishName: string) => {
+    setError(null);
+    setBusyItemId(itemId);
+    try {
+      const updated = (await api.removeGroupItem(code, itemId)) as unknown as GroupRoom;
+      setRoom(updated);
+      showLiveToast(`Removed ${dishName}`);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Could not remove item");
+    } finally {
+      setBusyItemId(null);
     }
   };
 
@@ -119,49 +396,111 @@ export const GroupOrderView: React.FC<{
     }
   };
 
+  const heroImg = room
+    ? getRestaurantImageUrl(room.restaurant.name, room.restaurant.cuisineTags)
+    : "";
+
   return (
     <div className="min-h-screen bg-[#FBF8F3] px-4 py-8">
-      <div className="mx-auto max-w-4xl">
-        <button
-          onClick={onExit}
-          className="mb-4 inline-flex items-center gap-1.5 text-sm font-medium text-stone-600 hover:text-stone-900"
-        >
-          <ArrowLeft className="h-4 w-4" />
-          Back to Twiggy Genie
-        </button>
+      <div className="mx-auto max-w-5xl">
+        <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
+          <button
+            onClick={onExit}
+            className="inline-flex items-center gap-1.5 text-sm font-medium text-stone-600 hover:text-stone-900"
+          >
+            <ArrowLeft className="h-4 w-4" />
+            Back to Twiggy Genie
+          </button>
+          <span
+            className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-bold ${
+              liveConnected
+                ? "border-emerald-200 bg-emerald-50 text-emerald-800"
+                : "border-amber-200 bg-amber-50 text-amber-800"
+            }`}
+          >
+            <span
+              className={`h-2 w-2 rounded-full ${
+                liveConnected ? "bg-emerald-500 animate-pulse" : "bg-amber-500"
+              }`}
+            />
+            {liveConnected ? "Live Sync ON" : "Auto-syncing..."}
+          </span>
+        </div>
 
         {!room ? (
           <div className="rounded-2xl border border-stone-200 bg-white p-8 text-center text-stone-500">
             {error ?? "Loading group order room..."}
           </div>
         ) : (
-          <div className="space-y-6">
-            <div className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-stone-200 bg-white p-6 shadow-sm">
-              <div>
-                <div className="mb-1 inline-flex items-center gap-1.5 rounded-full bg-twiggy-50 px-2.5 py-0.5 text-xs font-semibold text-twiggy-700">
-                  <Users className="h-3.5 w-3.5" />
-                  Group Order • {room.code}
+          <div className="space-y-5">
+            {/* Hero Header with Food Photo */}
+            <div className="overflow-hidden rounded-3xl border border-stone-200 bg-white shadow-sm">
+              <div className="relative h-36 w-full overflow-hidden">
+                <FoodImage src={heroImg} alt={room.restaurant.name} className="h-full w-full" />
+                <div className="absolute inset-0 bg-gradient-to-t from-black/75 via-black/30 to-transparent" />
+                <div className="absolute inset-x-5 bottom-4 flex flex-wrap items-end justify-between gap-3 text-white">
+                  <div>
+                    <div className="mb-1 inline-flex items-center gap-1.5 rounded-full bg-white/20 px-2.5 py-0.5 text-[11px] font-bold backdrop-blur">
+                      <Users className="h-3.5 w-3.5" />
+                      Group Order • {room.code}
+                    </div>
+                    <h1 className="text-2xl font-extrabold leading-tight">{room.title}</h1>
+                    <p className="text-xs text-stone-200">
+                      {room.restaurant.name} • {room.restaurant.area}, {room.restaurant.city}
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <button
+                      onClick={handleCopy}
+                      className="inline-flex items-center gap-1.5 rounded-xl bg-white/95 px-3.5 py-2 text-xs font-bold text-stone-900 shadow-sm hover:bg-white"
+                    >
+                      {copied ? <Check className="h-4 w-4 text-emerald-600" /> : <Copy className="h-4 w-4" />}
+                      {copied ? "Link Copied!" : "Copy Share Link"}
+                    </button>
+                    {isAuthed && room.items.length > 0 && (
+                      <button
+                        onClick={handleHostPreview}
+                        className="rounded-xl bg-orange-600 px-4 py-2 text-xs font-bold text-white shadow-md hover:bg-orange-700"
+                      >
+                        Import to Host Cart
+                      </button>
+                    )}
+                  </div>
                 </div>
-                <h1 className="text-2xl font-extrabold text-[#1C1917]">{room.title}</h1>
-                <p className="text-sm text-stone-500">
-                  {room.restaurant.name} • {room.restaurant.area}, {room.restaurant.city}
-                </p>
               </div>
-              <div className="flex items-center gap-2">
-                <button
-                  onClick={handleCopy}
-                  className="inline-flex items-center gap-1.5 rounded-xl border border-stone-200 bg-stone-50 px-3.5 py-2 text-xs font-semibold text-stone-800 hover:bg-stone-100"
-                >
-                  {copied ? <Check className="h-4 w-4 text-emerald-600" /> : <Copy className="h-4 w-4" />}
-                  {copied ? "Link Copied!" : "Copy Share Link"}
-                </button>
-                {isAuthed && room.items.length > 0 && (
-                  <button
-                    onClick={handleHostPreview}
-                    className="rounded-xl bg-twiggy-500 px-4 py-2 text-xs font-semibold text-white shadow-sm hover:bg-twiggy-600"
-                  >
-                    Import to Host Cart
-                  </button>
+
+              {/* Animated People Ordering Together Bar */}
+              <div className="flex flex-wrap items-center justify-between gap-3 border-t border-stone-100 px-5 py-3 bg-stone-50/60">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="text-[11px] font-bold uppercase tracking-wider text-stone-400">
+                    Ordering ({participants.length})
+                  </span>
+                  {participants.length === 0 ? (
+                    <span className="text-xs text-stone-400">
+                      Share the link — friends pop in here live as they add dishes!
+                    </span>
+                  ) : (
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {participants.map((p) => (
+                        <div
+                          key={p.name.toLowerCase()}
+                          className="animate-group-pop inline-flex items-center gap-1.5 rounded-full border border-stone-200 bg-white py-0.5 pl-0.5 pr-2.5 shadow-sm"
+                        >
+                          <CharacterAvatar avatar={p.avatar} name={p.name} sizeClass="h-7 w-7" />
+                          <span className="text-[11px] font-bold text-stone-800">{p.name}</span>
+                          <span className="rounded-full bg-orange-100 px-1.5 text-[9.5px] font-bold text-orange-700">
+                            {p.qty}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+
+                {liveToast && (
+                  <div className="animate-group-pop rounded-full border border-emerald-200 bg-emerald-50 px-3 py-1 text-[11px] font-bold text-emerald-800 shadow-sm">
+                    ✓ {liveToast}
+                  </div>
                 )}
               </div>
             </div>
@@ -171,14 +510,9 @@ export const GroupOrderView: React.FC<{
                 🛡 {error}
               </div>
             )}
-            {success && (
-              <div className="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm font-medium text-emerald-800">
-                ✓ {success}
-              </div>
-            )}
 
-            <div className="grid gap-6 md:grid-cols-3">
-              <div className="space-y-4 md:col-span-2">
+            <div className="grid items-start gap-5 lg:grid-cols-12">
+              <div className="space-y-4 lg:col-span-8">
                 <div className="rounded-2xl border border-stone-200 bg-white p-5 shadow-sm">
                   <div className="mb-3 flex items-center gap-2 text-sm font-bold text-[#1C1917]">
                     <ShieldCheck className="h-4 w-4 text-emerald-600" />
@@ -189,58 +523,118 @@ export const GroupOrderView: React.FC<{
                       value={name}
                       onChange={(e) => setName(e.target.value)}
                       placeholder="Your name (e.g. Priya)"
-                      className="rounded-xl border border-stone-200 px-3 py-2 text-sm outline-none focus:border-twiggy-500"
+                      className="h-10 rounded-xl border border-stone-200 bg-stone-50/50 px-3 text-sm outline-none transition focus:border-orange-500 focus:bg-white"
                     />
-                    <select
-                      value={diet}
-                      onChange={(e) => setDiet(e.target.value)}
-                      className="rounded-xl border border-stone-200 px-3 py-2 text-sm outline-none focus:border-twiggy-500"
-                    >
-                      <option value="veg">Veg</option>
-                      <option value="jain">Jain</option>
-                      <option value="eggetarian">Eggetarian</option>
-                      <option value="nonveg">Non-Veg</option>
-                    </select>
+                    <div className="relative">
+                      <select
+                        value={diet}
+                        onChange={(e) => setDiet(e.target.value)}
+                        className="h-10 w-full appearance-none rounded-xl border border-stone-200 bg-stone-50/50 pl-3 pr-9 text-sm font-medium outline-none transition focus:border-orange-500 focus:bg-white"
+                      >
+                        <option value="veg">Veg</option>
+                        <option value="jain">Jain</option>
+                        <option value="eggetarian">Eggetarian</option>
+                        <option value="nonveg">Non-Veg</option>
+                      </select>
+                      <ChevronDown className="pointer-events-none absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 text-stone-400" />
+                    </div>
                     <input
                       value={allergens}
                       onChange={(e) => setAllergens(e.target.value)}
                       placeholder="Allergens (e.g. peanut, dairy)"
-                      className="rounded-xl border border-stone-200 px-3 py-2 text-sm outline-none focus:border-twiggy-500"
+                      className="h-10 rounded-xl border border-stone-200 bg-stone-50/50 px-3 text-sm outline-none transition focus:border-orange-500 focus:bg-white"
                     />
+                  </div>
+
+                  {/* 10 Distinct Character Avatar Picker — equal-height grid, zero baseline shift */}
+                  <div className="mt-4 border-t border-stone-100 pt-3">
+                    <div className="mb-2 flex items-center justify-between text-[11px]">
+                      <span className="font-bold text-stone-600">Pick your avatar</span>
+                      <span className="font-semibold text-orange-600">
+                        {GROUP_AVATARS.find((a) => a.id === selectedAvatarId)?.label}
+                      </span>
+                    </div>
+                    <div className="grid grid-cols-5 gap-1.5 sm:grid-cols-10">
+                      {GROUP_AVATARS.map((av) => {
+                        const active = av.id === selectedAvatarId;
+                        return (
+                          <button
+                            key={av.id}
+                            type="button"
+                            onClick={() => setSelectedAvatarId(av.id)}
+                            title={av.label}
+                            className={`flex flex-col items-center justify-center gap-1 rounded-xl px-1 py-1.5 transition ${
+                              active ? "bg-orange-50 ring-1 ring-orange-200" : "hover:bg-stone-50"
+                            }`}
+                          >
+                            <CharacterAvatar
+                              avatar={av}
+                              name={av.label}
+                              sizeClass="h-9 w-9"
+                              className={active ? "ring-[2.5px] shadow-md" : "opacity-80 hover:opacity-100 ring-1"}
+                            />
+                            <span
+                              className={`text-[9.5px] font-bold leading-none ${
+                                active ? "text-orange-700" : "text-stone-400"
+                              }`}
+                            >
+                              {av.label}
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
                   </div>
                 </div>
 
                 {dishes.length > 0 && (
-                  <div className="rounded-2xl border border-stone-200 bg-white p-5 shadow-sm">
-                    <h2 className="mb-3 text-sm font-bold text-[#1C1917]">Add from {room.restaurant.name}</h2>
-                    <div className="grid gap-2.5 sm:grid-cols-2">
-                      {dishes.slice(0, 16).map((d) => (
+                  <div className="flex flex-col rounded-2xl border border-stone-200 bg-white p-5 shadow-sm">
+                    <h2 className="mb-3 shrink-0 text-sm font-bold text-[#1C1917]">
+                      Add from {room.restaurant.name} ({dishes.length} dishes)
+                    </h2>
+                    <div className="grid max-h-[430px] gap-2.5 overflow-y-auto pr-1 sm:grid-cols-2">
+                      {dishes.map((d) => (
                         <div
                           key={d.id}
-                          className={`flex items-center justify-between gap-2 rounded-xl border p-3 ${
+                          className={`flex items-center justify-between gap-2.5 rounded-2xl border p-2.5 transition ${
                             d.safeForParticipant
-                              ? "border-stone-100 bg-stone-50/60"
+                              ? "border-stone-100 bg-stone-50/60 hover:border-orange-200 hover:bg-white"
                               : "border-red-100 bg-red-50/40"
                           }`}
                         >
-                          <div className="min-w-0">
-                            <div className="truncate text-sm font-semibold text-stone-900">{d.name}</div>
-                            <div className="text-xs text-stone-500">
-                              ₹{d.priceInr} • {d.diet}
+                          <FoodImage
+                            src={getDishImageUrl(d.name)}
+                            alt={d.name}
+                            className="h-14 w-14 shrink-0 rounded-xl"
+                          />
+                          <div className="min-w-0 flex-1">
+                            <div className="truncate text-xs font-extrabold text-stone-900">
+                              {d.name}
+                            </div>
+                            <div className="mt-0.5 text-[11px] font-bold text-stone-700">
+                              ₹{d.priceInr}
+                            </div>
+                            <div className="text-[10px] text-stone-500">
+                              {d.diet}
                               {d.jainFriendly ? " • Jain" : ""}
                               {!d.safeForParticipant && (
-                                <span className="ml-1 font-semibold text-red-600">• Blocked</span>
+                                <span className="ml-1 font-bold text-red-600">• Blocked</span>
                               )}
                             </div>
                           </div>
                           <button
-                            onClick={() => handleAdd(d.id)}
-                            className={`shrink-0 rounded-lg p-1.5 text-white ${
+                            disabled={busyItemId === d.id}
+                            onClick={() => void handleAdd(d.id)}
+                            className={`shrink-0 rounded-xl p-2 text-white transition disabled:opacity-50 ${
                               d.safeForParticipant
-                                ? "bg-twiggy-500 hover:bg-twiggy-600"
+                                ? "bg-orange-600 hover:bg-orange-700"
                                 : "bg-red-500 hover:bg-red-600"
                             }`}
-                            title={d.safeForParticipant ? "Add dish" : (d.blockedReason ?? "Blocked by safety rules")}
+                            title={
+                              d.safeForParticipant
+                                ? "Add dish to group bag"
+                                : (d.blockedReason ?? "Blocked by safety rules")
+                            }
                           >
                             <Plus className="h-4 w-4" />
                           </button>
@@ -251,35 +645,239 @@ export const GroupOrderView: React.FC<{
                 )}
               </div>
 
-              <div className="rounded-2xl border border-stone-200 bg-white p-5 shadow-sm h-fit">
-                <h2 className="mb-3 text-sm font-bold text-[#1C1917]">
-                  Shared Bag ({room.items.length})
-                </h2>
+              {/* Sticky Scrollable Shared Bag — stays aligned with left column! */}
+              <div className="flex max-h-[680px] flex-col overflow-hidden rounded-2xl border border-stone-200 bg-white shadow-sm lg:col-span-4 lg:sticky lg:top-6">
+                <div className="flex shrink-0 items-center justify-between border-b border-stone-100 px-5 py-4">
+                  <h2 className="text-sm font-extrabold text-[#1C1917]">
+                    Shared Bag ({totalQty})
+                  </h2>
+                  <span className="rounded-full bg-orange-50 px-2.5 py-0.5 text-[10px] font-bold text-orange-700">
+                    {participants.length} {participants.length === 1 ? "person" : "people"}
+                  </span>
+                </div>
+
                 {room.items.length === 0 ? (
-                  <p className="text-xs text-stone-500">No items added yet. Share this link with friends!</p>
+                  <p className="px-5 py-10 text-center text-xs text-stone-400">
+                    No items added yet. Share this link — updates appear here in real time!
+                  </p>
                 ) : (
-                  <div className="space-y-3">
-                    {room.items.map((it) => (
-                      <div key={it.id} className="flex items-start justify-between text-sm">
-                        <div>
-                          <div className="font-medium text-stone-900">{it.dishName}</div>
-                          <div className="text-xs text-stone-500">
-                            {it.participantName} ({it.participantDiet}) ×{it.quantity}
+                  <>
+                    <div className="flex-1 space-y-2.5 overflow-y-auto px-4 py-3">
+                      {room.items.map((it) => (
+                        <div
+                          key={it.id}
+                          className="animate-group-slide rounded-xl border border-stone-100 bg-stone-50/70 p-2.5"
+                        >
+                          <div className="flex items-start justify-between gap-2">
+                            <div className="flex min-w-0 items-start gap-2">
+                              <CharacterAvatar
+                                avatar={
+                                  avatarByPerson.get(it.participantName.trim().toLowerCase()) ??
+                                  resolveAvatar(it.participantName, it.avatarId)
+                                }
+                                name={it.participantName}
+                                sizeClass="h-7 w-7 mt-0.5"
+                              />
+                              <div className="min-w-0">
+                                <div className="truncate text-xs font-bold text-stone-900">
+                                  {it.dishName}
+                                </div>
+                                <div className="truncate text-[10.5px] text-stone-500">
+                                  {it.participantName} ({it.participantDiet})
+                                </div>
+                              </div>
+                            </div>
+                            <span className="shrink-0 text-xs font-extrabold text-stone-900">
+                              ₹{it.lineTotalInr}
+                            </span>
+                          </div>
+
+                          <div className="mt-2 flex items-center justify-between border-t border-stone-200/60 pt-2">
+                            <div className="inline-flex items-center gap-1 rounded-lg border border-stone-200 bg-white px-1 py-0.5">
+                              <button
+                                type="button"
+                                disabled={busyItemId === it.id}
+                                onClick={() => void handleUpdateQty(it.id, it.quantity - 1)}
+                                className="p-0.5 text-stone-600 hover:text-orange-600 disabled:opacity-40"
+                                title={it.quantity <= 1 ? "Remove item" : "Decrease quantity"}
+                              >
+                                <Minus className="h-3 w-3" />
+                              </button>
+                              <span className="min-w-[18px] text-center text-[11px] font-bold">
+                                {it.quantity}
+                              </span>
+                              <button
+                                type="button"
+                                disabled={busyItemId === it.id || it.quantity >= 10}
+                                onClick={() => void handleUpdateQty(it.id, it.quantity + 1)}
+                                className="p-0.5 text-stone-600 hover:text-orange-600 disabled:opacity-40"
+                                title="Increase quantity"
+                              >
+                                <Plus className="h-3 w-3" />
+                              </button>
+                            </div>
+
+                            <button
+                              type="button"
+                              disabled={busyItemId === it.id}
+                              onClick={() => void handleRemove(it.id, it.dishName)}
+                              className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[10.5px] font-semibold text-red-600 transition hover:bg-red-50 disabled:opacity-40"
+                              title="Remove from group bag"
+                            >
+                              <Trash2 className="h-3 w-3" />
+                              Remove
+                            </button>
                           </div>
                         </div>
-                        <span className="font-semibold text-stone-800">₹{it.lineTotalInr}</span>
+                      ))}
+                    </div>
+
+                    <div className="shrink-0 space-y-1 border-t border-stone-200 bg-stone-50/80 px-5 py-3.5 text-xs text-stone-600">
+                      <div className="flex justify-between">
+                        <span>Subtotal</span>
+                        <span>₹{room.subtotal}</span>
                       </div>
-                    ))}
-                    <div className="border-t border-stone-100 pt-3 text-sm">
-                      <div className="flex justify-between font-bold text-[#1C1917]">
+                      <div className="flex justify-between">
+                        <span>Delivery + GST</span>
+                        <span>₹{Math.round((room.deliveryFee + room.taxes) * 100) / 100}</span>
+                      </div>
+                      <div className="flex justify-between pt-1 text-sm font-extrabold text-[#1C1917]">
                         <span>Estimated Total</span>
                         <span>₹{room.total}</span>
                       </div>
                     </div>
-                  </div>
+                  </>
                 )}
               </div>
             </div>
+            {/* Interactive Live Group Chat with Animated Genie */}
+            <section className="overflow-hidden rounded-3xl border border-stone-200 bg-white shadow-sm">
+              <div className="flex flex-wrap items-center justify-between gap-3 border-b border-stone-100 bg-gradient-to-r from-orange-50/80 via-amber-50/60 to-white px-5 py-3">
+                <div className="flex items-center gap-3">
+                  <GenieMascot mood={latestGenieMood} size={46} />
+                  <div>
+                    <div className="flex items-center gap-1.5 text-sm font-extrabold text-stone-900">
+                      <MessageSquare className="h-4 w-4 text-orange-500" />
+                      Group Chat with Genie
+                    </div>
+                    <p className="text-[11px] text-stone-500">
+                      Chat live with friends or ask <strong>@Genie</strong> about who ordered what, bill splits, allergies &amp; spicy picks!
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setAskGenieMode((v) => !v)}
+                  className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-[11px] font-bold transition ${
+                    askGenieMode
+                      ? "border-orange-300 bg-orange-500 text-white shadow-sm"
+                      : "border-stone-200 bg-white text-stone-600 hover:bg-stone-50"
+                  }`}
+                >
+                  <Sparkles className="h-3.5 w-3.5" />
+                  Genie {askGenieMode ? "ON" : "Auto"}
+                </button>
+              </div>
+
+              <div
+                ref={chatScrollRef}
+                className="max-h-72 space-y-3 overflow-y-auto bg-[#FBF8F3]/70 p-4"
+              >
+                {chatMsgs.length === 0 ? (
+                  <div className="flex flex-col items-center justify-center gap-2 py-6 text-center">
+                    <GenieMascot mood="greeting" size={58} showBadge />
+                    <div className="text-xs font-bold text-stone-700">
+                      No chat yet — say hi or ask Genie to split the bill!
+                    </div>
+                  </div>
+                ) : (
+                  chatMsgs.map((m) =>
+                    m.senderRole === "GENIE" ? (
+                      <div key={m.id} className="animate-group-slide flex items-start gap-2.5">
+                        <GenieMascot mood={(m.mood as GenieMood) || "greeting"} size={38} />
+                        <div className="max-w-[82%] rounded-2xl rounded-tl-sm border border-orange-200/80 bg-white px-3.5 py-2.5 text-xs shadow-sm">
+                          <div className="mb-0.5 text-[10px] font-extrabold text-orange-600">
+                            Genie AI
+                          </div>
+                          <RichText content={m.body} />
+                        </div>
+                      </div>
+                    ) : (
+                      <div key={m.id} className="animate-group-slide flex items-start justify-end gap-2">
+                        <div className="max-w-[78%] rounded-2xl rounded-tr-sm bg-stone-900 px-3.5 py-2 text-xs text-white shadow-sm">
+                          <div className="mb-0.5 text-[10px] font-bold text-orange-300">
+                            {m.senderName}
+                          </div>
+                          <div>{m.body}</div>
+                        </div>
+                        <CharacterAvatar
+                          avatar={
+                            avatarByPerson.get(m.senderName.trim().toLowerCase()) ??
+                            resolveAvatar(m.senderName, m.avatarId)
+                          }
+                          name={m.senderName}
+                          sizeClass="h-8 w-8 mt-0.5"
+                        />
+                      </div>
+                    )
+                  )
+                )}
+                {chatSending && (
+                  <div className="flex items-center gap-2.5 text-xs text-stone-500">
+                    <GenieMascot mood="thinking" size={34} />
+                    <span>Genie is checking everyone&apos;s order...</span>
+                  </div>
+                )}
+              </div>
+
+              <div className="space-y-2 border-t border-stone-100 bg-white px-4 py-3">
+                <div className="flex flex-wrap gap-1.5">
+                  {[
+                    "Who ordered what?",
+                    "Split the bill",
+                    "Check everyone's allergies",
+                    "Suggest spicy veg under 300",
+                  ].map((chip) => (
+                    <button
+                      key={chip}
+                      type="button"
+                      disabled={chatSending}
+                      onClick={() => void handleSendChat(chip, true)}
+                      className="rounded-full border border-orange-200 bg-orange-50 px-3 py-1 text-[10.5px] font-bold text-orange-800 transition hover:bg-orange-100 disabled:opacity-50"
+                    >
+                      {chip}
+                    </button>
+                  ))}
+                </div>
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    void handleSendChat();
+                  }}
+                  className="flex items-center gap-2"
+                >
+                  <input
+                    value={chatInput}
+                    onChange={(e) => setChatInput(e.target.value)}
+                    disabled={chatSending}
+                    placeholder={
+                      name.trim()
+                        ? `Message as ${name.trim()}... (mention @Genie or ask anything)`
+                        : "Message group as Guest... (enter your name above)"
+                    }
+                    className="h-10 flex-1 rounded-xl border border-stone-200 bg-stone-50/60 px-3.5 text-xs outline-none transition focus:border-orange-500 focus:bg-white"
+                  />
+                  <button
+                    type="submit"
+                    disabled={chatSending || !chatInput.trim()}
+                    className="inline-flex h-10 shrink-0 items-center gap-1.5 rounded-xl bg-orange-600 px-4 text-xs font-bold text-white shadow-sm transition hover:bg-orange-700 disabled:opacity-45"
+                  >
+                    <Send className="h-3.5 w-3.5" />
+                    Send
+                  </button>
+                </form>
+              </div>
+            </section>
           </div>
         )}
       </div>
