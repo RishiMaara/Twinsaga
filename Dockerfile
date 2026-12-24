@@ -16,7 +16,8 @@ COPY data/ data/
 
 RUN npm run build --workspace=@twiggy/shared \
  && npm run build --workspace=@twiggy/api \
- && npm run build --workspace=@twiggy/web
+ && npm run build --workspace=@twiggy/web \
+ && mkdir -p packages/shared/node_modules apps/api/node_modules
 
 FROM node:22-alpine AS runner
 WORKDIR /app
@@ -27,8 +28,10 @@ COPY --from=builder /app/package.json /app/package-lock.json ./
 COPY --from=builder /app/node_modules ./node_modules
 COPY --from=builder /app/packages/shared/package.json ./packages/shared/
 COPY --from=builder /app/packages/shared/dist ./packages/shared/dist
+COPY --from=builder /app/packages/shared/node_modules ./packages/shared/node_modules
 COPY --from=builder /app/apps/api/package.json ./apps/api/
 COPY --from=builder /app/apps/api/dist ./apps/api/dist
+COPY --from=builder /app/apps/api/node_modules ./apps/api/node_modules
 COPY --from=builder /app/apps/web/dist ./apps/web/dist
 COPY --from=builder /app/data ./data
 
