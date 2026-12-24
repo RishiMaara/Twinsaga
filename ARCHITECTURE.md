@@ -4,9 +4,9 @@
 
 Twiggy Genie runs as a **single unified TypeScript service** serving all three required components from one domain (zero CORS friction for evaluators and MCP clients):
 
-- **Genie Web App (`/`)** — React + Vite + Tailwind (`~78 kB` gzipped JS) with 7 interactive views: Genie AI chat, Explore menu browser, Orders (live SSE tracker + reorder), Help & Claims (photo evidence + discussion thread + capped Wallet), dedicated Profile page, live Architecture & Telemetry Console, and shared-link Group Orders (`/group/TWG-XXXX`).
+- **Genie Web App (`/`)** — React + Vite + Tailwind (`~81 kB` gzipped JS) with 7 interactive views: Genie AI chat, Explore menu browser, Orders (live SSE tracker + reorder), Help & Claims (photo evidence + discussion thread + capped Wallet), dedicated Profile page, live Architecture & Telemetry Console, and shared-link Group Orders (`/group/TWG-XXXX`).
 - **Commerce REST API (`/api/*`)** — Express + Drizzle ORM + PostgreSQL (Neon/Supabase via `DATABASE_URL`, or embedded real PostgreSQL `@electric-sql/pglite` locally with zero external setup).
-- **Remote Streamable HTTP MCP Server (`/mcp`)** — Official `@modelcontextprotocol/sdk`, stateless per-request Bearer auth, exposing all **8 mandatory tools** plus 5 safe helpers (13 tools total).
+- **Remote Streamable HTTP MCP Server (`/mcp`)** — Official `@modelcontextprotocol/sdk` (`registerTool`), stateless per-request Bearer auth (`WWW-Authenticate`), exposing all **8 mandatory tools** plus 5 safe helpers (13 tools total) with typed Zod `inputSchema`, `outputSchema`, MCP `annotations`, and telemetry on every tool.
 
 ```mermaid
 flowchart TB
@@ -93,12 +93,13 @@ sequenceDiagram
 
 | Decision | Chosen | Alternative | Why |
 |---|---|---|---|
-| **Single-service deployment** | Express serves React SPA + `/api/*` + `/mcp` | Separate Vercel + API services | Eliminates CORS edge cases for evaluators, MCP Inspector, and SSE streams on one public URL |
-| **Embedded + Cloud Postgres** | Drizzle ORM + `pg` Pool (`DATABASE_URL`) with automatic `@electric-sql/pglite` fallback | SQLite locally / Postgres in prod | 100% real PostgreSQL dialect & transaction semantics everywhere — zero drift between local tests and Neon/Supabase prod |
-| **Stateless Streamable HTTP `/mcp`** | `sessionIdGenerator: undefined` per-request MCP server | Sticky in-memory MCP sessions | Scales horizontally, survives restarts cleanly, works across Claude Desktop, Cursor, MCP Inspector & automated eval harnesses |
-| **Resilient LLM adapter** | Gemini 3.5 Flash Lite → 3.5 Flash → 3 Flash Preview retry/fallback + deterministic planner fallback | Single hardcoded LLM SDK | Survives transient `503` spikes cleanly and stays runnable even without paid keys |
-| **Evidence photos stored as validated data URLs** | Base64 data URLs (`<= 1 MB`, max 3) in Postgres JSONB | S3 / Cloudinary bucket | Zero extra cloud credentials needed for evaluators running locally or in Docker; easily swappable to S3 in production |
-| **In-memory telemetry ring buffer** | Last 120 events + atomic counters in `telemetry.ts` | Prometheus / OpenTelemetry stack | Zero-infra real-time observability in `/architecture` for the build challenge |
+| **Single-service deployment** | Express serves React SPA + `/api/*` + `/mcp` in one container pinned to Vercel `sin1` | Separate Vercel + API services | Eliminates CORS edge cases for evaluators, MCP Inspector, and SSE streams on one public URL, co-located with Neon `aws-ap-southeast-1` |
+| **Neon pooled/direct + PGlite fallback** | `DATABASE_URL_UNPOOLED` for startup DDL, pooled `DATABASE_URL` (`-pooler`) with `keepAlive` & `ECONNRESET` listeners at runtime, auto `@electric-sql/pglite` fallback locally | SQLite locally / single unpooled connection | Real PostgreSQL dialect & transaction semantics everywhere, resilient to Neon scale-to-zero / dropped TCP sockets, zero external setup for local dev |
+| **Serverless on-read lifecycle sync** | `syncOrderLifecycle()` advances active orders on `trackOrder` / `getOrderHistory` / `cancelOrder` from `placedAt` + atomic `.returning()` guards | Background `setInterval` only | Guarantees orders progress `PLACED → DELIVERED` accurately even when serverless containers pause between requests, with zero duplicate `order_events` |
+| **Stateless Streamable HTTP `/mcp`** | `sessionIdGenerator: undefined` per-request MCP server | Sticky in-memory MCP sessions | Scales horizontally, survives restarts/cold starts cleanly, works across Claude Desktop, Cursor, MCP Inspector & automated eval harnesses |
+| **Resilient LLM key pool & fast-paths** | Round-robin `GEMINI_API_KEYS` circuit breaker (`401`/`403` 30m, `429` `Retry-After`/60s–10m, `5xx`/timeout 15s–60s) + `gemini-3.5-flash-lite → 3.5-flash → 3-flash-preview` + deterministic Express Preview/Checkout fast-paths & planner fallback | Single hardcoded LLM key/model | Eliminates duplicate preview cards, keeps checkout instant & deterministic, survives `429`/`503` spikes cleanly, and stays runnable without paid keys |
+| **Evidence photos via client `<canvas>` compression** | Resizes to max `1024px`, JPEG `0.72` (~50–90 KB) stored as validated data URLs (max 3) in Postgres JSONB with mandatory `≥10`-char description (`HTTP 400`) | Raw 4 MB PNG uploads or S3 bucket | Fast claim submission (<1s) with zero extra cloud credentials needed for evaluators running locally or in Docker |
+| **In-memory telemetry ring buffer** | Last 120 events + atomic counters + masked Gemini key-pool health in `telemetry.ts` | Prometheus / OpenTelemetry stack | Zero-infra real-time observability in `/architecture` for the build challenge |
 
 ---
 

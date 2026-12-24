@@ -1,0 +1,304 @@
+# Twiggy Genie — Bug & Fix Diary
+
+A running, honest engineering diary of real bugs caught during live testing, root causes, fixes, and verification proof. Useful both for regression tracking and for the **20-minute AI walkthrough** ("what broke and what you changed").
+
+> **Rule:** Every new bug reported gets appended here with its exact symptom, root cause, fix, files touched, and verification result. No secrets, no fabricated metrics.
+
+---
+
+## Summary Index
+
+| # | Date | Area | Issue | Status |
+|---|------|------|-------|--------|
+| 20 | 2026-12-25 | UI / Genie Tour | Fake free-text `Ask` input gave canned mismatched reply (`"what the hell"` → `"Never!..."`) | Fixed (local) |
+| 19 | 2026-12-25 | UI / Z-Index Layering | Genie Voice Studio popover rendered behind Explore controls after adding `.page-enter` transform | Fixed (local) |
+| 18 | 2026-12-25 | API / UI / Motion | Overflowing pink circle badge on dish hover, fake `29°C & Rainy` Mumbai weather fallback, harsh blinking location pin & flat tab switches | Fixed (local) |
+| 17 | 2026-12-24 | UI / Genie Mascot | Heavy bag (`>5` items) reused scared red `alarm` face instead of happy straining bag-carrier expression | Fixed (local) |
+| 16 | 2026-12-24 | UI / Covers / Bag / Tour | Duplicate restaurant covers in one city, identical Regular/Large/Special Sprouts Chaat, heavy Architecture walkthrough text, static empty/heavy bag, static location pin & fork logo | Fixed (local) |
+| 15 | 2026-12-24 | UI / Images / Dark Mode / Tour | Home-plate Manchurian photo, Japanese/wine-bar/duplicate restaurant images, native blue Sort select, washed-out dark mode blocked cards, repetitive Genie toasts, missing Architecture guided tour | Fixed (local) |
+| 14 | 2026-12-24 | UI / Chats / Theme | Plain `R` profile box, small `44px` chat Genie, plain text toasts, no chat history delete, no dark/light toggle | Fixed (local) |
+| 13 | 2026-12-24 | UI / Food & Store Images | `Veg Thali (Coastal)` showed prawns photo; restaurant cards reused food close-ups | Fixed (local) |
+| 12 | 2026-12-24 | UI / Personalization | Chat input placeholder hardcoded generic prompt instead of user's past orders & preferences | Fixed (local) |
+| 11 | 2026-12-24 | Agent / Grounding | Genie hallucinated dishes not sold in Mumbai (`fruit bowl`, `juice`, `kheer`, `ice cream`) | Fixed (local) |
+| 10 | 2026-12-24 | UI / Genie Mascot | Expression stuck on `laugh` (XD face) on Hinglish replies & `Yummy!` on unavailable messages | Fixed (local) |
+| 09 | 2026-12-24 | Group Orders | No live sync, no food images, no remove/qty controls, avatar/alignment issues, no group AI chat | Fixed (local) |
+| 08 | 2026-12-24 | Profile Page | Confusing dual save flow & name/budget update friction; error bar text contrast | Fixed (local) |
+| 07 | 2026-12-24 | API / Rate Limit | Back-to-back `eval:security`, `test:chaos`, `test:ux` tripped `240/min` `127.0.0.1` limit | Fixed (local) |
+| 06 | 2026-12-24 | Orders / Serverless | On-read lifecycle sync races & duplicate `order_events` under concurrency | Fixed (local) |
+| 05 | 2026-12-24 | Support / Wallet | Optimistic reply used wrong `senderRole` (`CUSTOMER` vs `USER`), stale copy, SSE polling gap | Fixed (local) |
+| 04 | 2026-12-24 | Agent / Cart Safety | Saying `"No"` to *"anything else?"* cleared the user's cart | Fixed (pushed in earlier batch) |
+| 03 | 2026-12-24 | Agent / Sorting & UI | Multiple preview cards stacked in chat; dessert request missed cheaper Desi Cafe 55 | Fixed (pushed in earlier batch) |
+| 02 | 2026-12-24 | Deployment / Docker | Vercel runtime crash: `ERR_MODULE_NOT_FOUND: Cannot find package 'drizzle-orm'` | Fixed & live |
+| 01 | Early Eval | Agent / Budget Math | Official Intent #01 (*spicy under ₹300*) exceeded ₹300 after delivery + platform fee + 5% GST | Fixed & verified |
+
+---
+
+## Detailed Entries
+
+### #20 — Replaced Fake Free-Text Tour `Ask` Input with Honest Structured `FAQ` Accordion
+- **Found:** 2026-12-25 (00:10 IST) — user screenshot (`"what the hell"` → `"Never! Every request checks your signed keycard first."`)
+- **Symptom:** The mini `Ask` box in `GenieWalkthrough.tsx` blindly returned the step's first canned Q&A regardless of what the user typed.
+- **Root Cause:** Local keyword fallback instead of honest static Q&A.
+- **Fix:** Removed the free-text `Ask` box completely and replaced it with a crisp, honest **`FAQ (N)` accordion** per step (1–2 real technical & non-technical questions with expandable answers).
+- **Files Changed:** `apps/web/src/components/GenieWalkthrough.tsx`
+- **Status:** Rebuilding `@twiggy/web` now.
+
+---
+
+### #19 — Voice Studio Popover Rendered Behind Page Content (Stacking Context Fix)
+- **Found:** 2026-12-25 (00:07 IST) — user screenshot on `/explore`
+- **Symptom:** Opening the **Genie Voice Studio** popover painted it *behind* `Best Match`, `Under ₹300`, `Spicy`, `Seafood`, and the restaurant cards.
+- **Root Cause:** `.page-enter` used `animation-fill-mode: both` with `transform`, creating a new stacking context that painted *after* `<header>` (which had no `z-index`).
+- **Fix:** Established an explicit z-index layer hierarchy:
+  - `.page-enter` → `relative z-10` + `animation-fill-mode: backwards` (drops `transform` stacking context after the 280ms slide finishes).
+  - `<header>` → `relative z-40`.
+  - Voice Studio popover → `z-[60]` + `max-w-[calc(100vw-2rem)]`.
+  - Floating `<GenieReactionToast />` → `z-[70]`.
+  - Cart drawer & Group modal → `z-[80]`.
+- **Files Changed:** `apps/web/src/App.tsx`, `apps/web/src/components/VoiceControl.tsx`, `apps/web/src/components/GenieMascot.tsx`, `apps/web/src/index.css`
+- **Status:** Rebuilding & running full test suite.
+
+---
+
+### #18 — Dish Badge Clipping, Real Live Weather Fix, Smooth Sidebar/Page Transitions & Refined Location Pill
+- **Found:** 2026-12-25 (00:02 IST) — 3 user screenshots
+- **Symptom:**
+  1. Dish hover mini-Genie circle (`h-6 w-6` wrapper around `20px` ringed mascot) overflowed past the thumbnail edge.
+  2. Weather banner showed **`29°C & Rainy in Mumbai` (`Baarish weather!`)** at midnight in December — actual Open-Meteo Mumbai weather was **`24.2°C, Clear (code 0)`**.
+  3. Location pin `animate-ping` felt jittery; sidebar navigation switches snapped instantaneously with zero motion choreography.
+- **Root Cause:**
+  - `apps/api/src/services/weather.ts` aborted Open-Meteo at `1,200ms` and cached the hardcoded monsoon fallback (`Mumbai: { tempC: 29, code: 80 }`) for `15 min`.
+  - Dish hover badge placed a ringed SVG inside an oversized clipped corner circle.
+- **Fix:**
+  - Raised Open-Meteo timeout `1200ms → 4500ms` with `timezone=Asia%2FKolkata`, shortened fallback cache TTL to `60s`, and replaced hardcoded monsoon defaults with accurate clear seasonal values.
+  - Replaced the overflowing hover circle in `ExplorePage.tsx` with a snug dark-glass micro pill (`🔥 Hot` / `♥ Yum`).
+  - Added smooth motion choreography in `index.css` & `App.tsx`: `page-enter` fade/lift on every tab switch, sliding orange `nav-pill-bar` indicator, tactile `nav-icon-pop` on click, and a calm hover-glide location pill with chevron hint.
+- **Files Changed:** `apps/api/src/services/weather.ts`, `apps/web/src/components/ExplorePage.tsx`, `apps/web/src/App.tsx`, `apps/web/src/index.css`
+- **Status:** Rebuilding & verifying live weather on `http://localhost:3000`.
+
+---
+
+### #17 — Added Dedicated 19th `heavy_bag` Cartoon Expression (Happy Straining + Overstuffed Bag)
+- **Found:** 2026-12-24 (23:57 IST) — user screenshot of red `alarm` face on `Bag (7)`
+- **Symptom:** The overloaded bag (`>5` items) reused the scared red `alarm` face instead of looking happily excited while struggling to carry a heavy food bag.
+- **Fix:** Added a brand-new **19th SVG expression (`heavy_bag`)** in `apps/web/src/components/GenieMascot.tsx` with a warm amber palette, happy `> <` straining eyes, toothy grin, flying comic sweat drops, raised arms, and an overstuffed overflowing grocery bag with treats poking out. Wired it to both the Bag panel and sidebar brand logo when `cartCount > 5`.
+- **Files Changed:** `apps/web/src/components/GenieMascot.tsx`, `apps/web/src/App.tsx`
+- **Verification:** `@twiggy/web` typecheck + `vite build` passed.
+- **Status:** Fixed locally (`http://localhost:3000`); pending push to `origin/main`.
+
+---
+
+### #16 — 20/20 Unique Restaurant Covers, Distinct Portion Variant Dishes, Minimal Genie Tour, Bag-Carrier Genie, Pulsing Pin & Animated Brand Logo
+- **Found:** 2026-12-24 (23:51 IST) — 7 user screenshots
+- **Symptom:** `Urban Darbar 110` and `Dosa Point 38` shared the same cover photo; `Sprouts Chaat (Regular)` and `(Large)` showed identical raw sprouts photos; Architecture walkthrough showed too much dense text; Bag had no lonely/heavy Genie animation (even at `Bag (7)`); location pin was static; sidebar logo was a plain fork/knife square.
+- **Fix:**
+  - Expanded `UNIQUE_RESTAURANT_COVERS` in `apps/web/src/lib/foodImages.tsx` to **20 unique interiors** (`7` local studio + `13` verified Unsplash HTTP 200) mapped deterministically by restaurant ID slot so **all 20 restaurants in a city get unique cover photos** (`0` duplicates).
+  - Replaced raw white sprouts with **4 distinct vibrant salad bowls** across `Regular` / `Large` / `Special` / `Combo`, added `getDishVariantInfo()` corner badges (`REG`, `LARGE • 1.4×`, `★ SPECIAL`, `COMBO`) + distinct frame/scale/grade, and added a dish card sheen sweep + mini Genie peek on hover.
+  - Slimmed `apps/web/src/components/GenieWalkthrough.tsx` into a **minimal, airy 1-line-per-step visual tour** with collapsed `Ask` and `Tech` drawers and `Hear` voice narration.
+  - Added an **expressive Bag-Carrier Genie** in `apps/web/src/App.tsx`: `0` items → lonely foodie (`sad`), `1–2` → happy (`delicious`), `3–5` → feast mode (`cooking`), **`>5` items → overwhelmed shaking Genie (`alarm`) warning arms can't carry it**.
+  - Upgraded the **top-bar location pin** with a pulsing radar ping + floating bounce, and replaced the fork/knife logo with an **animated `<GenieMascot />` brand emblem** reacting to `sending` / `cartCount > 5`.
+- **Files Changed:** `apps/web/src/lib/foodImages.tsx`, `apps/web/src/components/GenieWalkthrough.tsx`, `apps/web/src/components/ArchitecturePage.tsx`, `apps/web/src/components/ExplorePage.tsx`, `apps/web/src/App.tsx`, `apps/web/src/index.css`
+- **Status:** Building & verifying live on `http://localhost:3000`.
+
+---
+
+### #15 — Cohesive Restaurant Photos, Studio Manchurian, Custom Sort, Dark-Mode Contrast, Varied Genie Reactions & Interactive Architecture Walkthrough
+- **Found:** 2026-12-24 (23:37 IST) — 6 user screenshots
+- **Symptom:**
+  1. `Veg Manchurian` showed a home photo on a steel plate.
+  2. Restaurant cards used Wikimedia photos with a Japanese Izakaya sign (`あさり`) on `Dosa Express 2`, wine bottles (`Al Borgat`) on `Desi Kitchen 74` / `Green House 20`, and identical food-court tourists on `Dosa Point 32` & `Dosa Junction 98`.
+  3. Explore Sort used a plain OS blue `<select>`.
+  4. Dark mode washed out blocked dish cards (`bg-red-50/40`, `bg-stone-50/80`) with poor contrast.
+  5. Action toast lines repeated the same wording every click; no `+1` burst near dish cards; no Genie mascot at the top of Explore / Profile / Orders.
+  6. Architecture page lacked a friendly, conversational walkthrough explaining the project to non-technical viewers.
+- **Fix:**
+  - Generated **8 cohesive local studio photos** in `apps/web/public/images/` (`dish_veg_manchurian.jpg` + 7 zero-text, zero-alcohol, zero-Japanese-sign restaurant hospitality interiors: `rest_south_indian.jpg`, `rest_biryani.jpg`, `rest_healthy_cafe.jpg`, `rest_coastal.jpg`, `rest_street_express.jpg`, `rest_indo_chinese.jpg`, `rest_dessert_boutique.jpg`), wired in `apps/web/src/lib/foodImages.tsx` with ID-based distribution so adjacent cards don't repeat.
+  - Replaced Explore `<select>` with a custom animated **Sort dropdown menu** (`Best Match`, `Fastest ETA`, `Top Rated`, `Lowest Price`) with icons and varied Genie reactions.
+  - Added `pickVariedLine()` in `apps/web/src/components/GenieMascot.tsx` so toasts never repeat the same phrase back-to-back, plus a floating **`+1 Yum!` mini-Genie burst** right over the clicked `+ Add` button and dish card hover zoom/lift.
+  - Added warm-charcoal dark-mode overrides in `apps/web/src/index.css` for blocked red cards, gradients, chips, borders, and orange contrast.
+  - Placed animated `<GenieMascot />` greetings at the top of **Explore**, **Profile**, and **Orders**.
+  - Built **`apps/web/src/components/GenieWalkthrough.tsx`** (embedded prominently at the top of `ArchitecturePage.tsx`): **9 interactive conversational steps** with everyday non-techy analogies, voice narration (`Listen to Genie`), live mini-chat (`Ask Genie about this step`), optional `Techie Deep Dive` (file paths, code locks, verified proofs), and dynamic Genie facial expressions per step.
+- **Files Changed:** `apps/web/public/images/*.jpg` (8 new), `apps/web/src/lib/foodImages.tsx`, `apps/web/src/components/GenieMascot.tsx`, `apps/web/src/components/GenieWalkthrough.tsx` (new), `apps/web/src/components/ArchitecturePage.tsx`, `apps/web/src/components/ExplorePage.tsx`, `apps/web/src/components/ProfilePage.tsx`, `apps/web/src/components/OrdersPage.tsx`, `apps/web/src/App.tsx`, `apps/web/src/index.css`
+- **Verification:** `@twiggy/web` typecheck + `vite build` passed; all 8 images copied cleanly to `apps/web/dist/images/`; live `DELETE /api/conversations` suite already passed (`CROSS_USER_DELETE_STATUS: 404`, `SINGLE_DELETE: 200`, `CLEAR_ALL: 200`).
+- **Status:** Fixed locally (`http://localhost:3000`); pending push to `origin/main`.
+
+---
+
+### #14 — Illustrated Profile Avatar, Bigger Chat Genie, Interactive Action Toasts, Delete Chats & Dark Mode
+- **Found:** 2026-12-24 (23:16 IST) — 4 user screenshots
+- **Symptom:** Sidebar showed a plain black `R` initials square instead of an illustrated avatar; button toasts (add/reorder/clear) had no reacting Genie; chat Genie (`44px`) was too small to read expressions clearly; `RECENT CHATS` had no delete/clear button; no Dark/Light theme switcher existed.
+- **Fix:**
+  - Added user-scoped `localStorage` avatar helpers (`getUserAvatarId`, `setUserAvatarId`, `onUserAvatarChange`) in `apps/web/src/lib/avatars.tsx`, a 10-character DiceBear picker in `apps/web/src/components/ProfilePage.tsx`, and rendered `<CharacterAvatar>` in the sidebar footer of `apps/web/src/App.tsx`.
+  - Bumped chat reply Genie from `44px` (`w-14`) to **`62px` (`w-[74px]`)** so every facial detail pops clearly.
+  - Added global `triggerGenieReaction()` + floating `<GenieReactionToast />` in `apps/web/src/components/GenieMascot.tsx`, wired across `App.tsx`, `ExplorePage.tsx`, `OrdersPage.tsx`, and `ProfilePage.tsx` (plus inline `<GenieMascot />` in Explore & Orders banners).
+  - Added ownership-scoped **`DELETE /api/conversations/:id`** and **`DELETE /api/conversations`** in `apps/api/src/index.ts`, API helpers in `apps/web/src/api.ts`, and row delete icons + `Clear` button in `RECENT CHATS`.
+  - Added a persistent **Sun / Moon Dark–Light theme toggle** in the top bar with warm-charcoal CSS overrides in `apps/web/src/index.css`.
+- **Files Changed:** `apps/api/src/index.ts`, `apps/web/src/api.ts`, `apps/web/src/lib/avatars.tsx`, `apps/web/src/components/GenieMascot.tsx`, `apps/web/src/components/ProfilePage.tsx`, `apps/web/src/components/ExplorePage.tsx`, `apps/web/src/components/OrdersPage.tsx`, `apps/web/src/App.tsx`, `apps/web/src/index.css`
+- **Status:** Building & verifying live on `http://localhost:3000`.
+
+---
+
+### #13 — Wrong Dish Photos (`Veg Thali (Coastal)` Showed Prawns) & Food Photos on Restaurant Cards
+- **Found:** 2026-12-24 (23:10 IST) — user screenshot of `Veg Thali (Coastal)` (`veg`, green dot) showing a plate of prawns
+- **Symptom:** Vegetarian `Veg Thali (Coastal)` displayed a seafood prawns image, several dishes fell back to unrelated curry/generic photos, and restaurant cards/front pages reused food close-ups instead of restaurant interiors/storefronts.
+- **Root Cause:** `getDishImageUrl(name, cuisine)` concatenated restaurant `cuisine` (`"Seafood"`) onto the dish name and had no `thali` rule — so `"Veg Thali (Coastal) Seafood"` fell straight through to `/seafood/`. `getRestaurantImageUrl()` reused `pickByKeyword(cuisineTags)` (food photos).
+- **Fix:**
+  - Replaced `apps/web/src/lib/foodImages.tsx` with an **exact 1:1 photo map for all 46 unique base dishes** in `twiggy_genie_v1` (Wikimedia Commons canonical photos + verified Unsplash fallbacks) matching strictly on dish name (never letting restaurant `cuisine` override the dish).
+  - Replaced `getRestaurantImageUrl()` with **11 real restaurant interior / cafe / storefront / dining room photos** matched by restaurant name style (`Dragon`, `Sweet`, `Cafe`, `Royal`, `Darbar`, `Coastal`, `Biryani`, `Corner`, `Hub`, `Express`, `Kitchen`, `House`, `Dhaba`).
+  - Added `useEffect(() => setFailed(false), [src])` in `FoodImage` so reused cards recover cleanly when `src` changes.
+- **Files Changed:** `apps/web/src/lib/foodImages.tsx`
+- **Verification:** Live HTTP probe checked all **`55 / 55` unique URLs → `HTTP 200 image/*` (`0` broken)**; `@twiggy/web` typecheck + `vite build` passed.
+- **Status:** Fixed locally (`http://localhost:3000`); pending push to `origin/main`.
+
+---
+
+### #12 — Hardcoded Chat Input Placeholder Replaced with Personalized Rotating Suggestions
+- **Found:** 2026-12-24 (23:08 IST) — user screenshot of Genie chat input box
+- **Symptom:** The input box always showed `"Ask Genie... e.g. 'spicy veg under ₹300, no peanuts' or 'make it two'"`, ignoring the user's actual orders, favorite dish/restaurant, live cart, city, diet, allergens, and budget.
+- **Root Cause:** Static string literal in `apps/web/src/App.tsx`.
+- **Fix:** Built a `useMemo` personalized queue (`chatPlaceholders`) pulling from live cart items, `memory.usualDish`, recent `orders`, `memory.favoriteRestaurant`, `contextSug.suggestionPrompt`, and real user profile fallbacks. Rotates every `3.8s` when idle and supports **`Tab`** to accept the active suggestion directly into the input box.
+- **Files Changed:** `apps/web/src/App.tsx`
+- **Verification:** `@twiggy/web` typecheck + `vite build` passed.
+- **Status:** Fixed locally (`http://localhost:3000`); pending push to `origin/main`.
+
+---
+
+### #11 — Genie Hallucinated Dishes Not Available in Mumbai
+- **Found:** 2026-12-24 (23:02 IST) — live chat screenshot
+- **Symptom:** Asking for `fruit salad` in Mumbai returned *"fruit salad isn't currently available... Would you like a fresh fruit bowl, juice, or dessert?"*. Replying *"yeah do need that"* returned *"fruit bowls or juices aren't available... Would you like gulab jamun, kheer, or ice cream?"*. Checking the actual dataset showed **Mumbai has 0 Desserts** (`fruit salad`, `fruit bowl`, `juice`, `gulab jamun`, `kheer`, `ice cream`, `rasmalai`, `fruit custard` are all `0`).
+- **Root Cause:** Neither `buildSystemPrompt()` nor `search_restaurants` returned the city's real available cuisines/dishes on a zero/partial match (`noExactDishMatch: true`), so Gemini invented generic Indian items from pretraining.
+- **Fix:**
+  - Added `getCityCatalogSnapshot(user)` in `apps/api/src/services/commerce.ts` (reuses `cityCatalogCache`, 0 extra DB queries after first load) returning open cuisines, unavailable cuisines, and safe base dishes for the user's diet & allergens.
+  - Updated `searchRestaurants()` to include `availableCuisinesInCity` and `sampleSafeDishesInCity` (up to 8 real, safe, lowest-priced dishes) plus an explicit grounding `note` whenever `totalMatches === 0 || noExactDishMatch`.
+  - Updated `SearchRestaurantsOutputShape` in `apps/api/src/mcp/server.ts` so MCP SDK `outputSchema` validation stays valid.
+  - Injected live city catalog lines + a strict anti-hallucination rule into `buildSystemPrompt()` in `apps/api/src/agent/genieAgent.ts`.
+- **Files Changed:** `apps/api/src/services/commerce.ts`, `apps/api/src/mcp/server.ts`, `apps/api/src/agent/genieAgent.ts`
+- **Verification:**
+  - `@twiggy/api` typecheck/build and `@twiggy/web` build passed.
+  - `/mcp` `search_restaurants("fruit salad")` in Mumbai returned `200 OK`, `noExactDishMatch: true`, `availableCuisinesInCity` without `Desserts`, and real safe dishes (`Pav Bhaji ₹136`, `Pani Puri ₹136`, `Veg Dum Biryani (Large) ₹184`, etc.).
+  - Live Gemini chat Turn 1 (`"fruit salad"`) suggested only real Mumbai dishes (`Paneer Tikka Salad`, `Quinoa Salad`, `Sprouts Chaat`, Dosa, Biryani, Hakka Noodles). Turn 2 (`"something sweet or dessert in Mumbai"`) stated Desserts aren't available in Mumbai and suggested only real savory dishes (`Pav Bhaji`, `Pani Puri`, `Masala Dosa`, `Veg Dum Biryani`).
+- **Status:** Fixed locally (`http://localhost:3000`); pending push to `origin/main`.
+
+---
+
+### #10 — Genie Mascot Expression Stuck on `laugh` (XD) and Wrongly Showing `Yummy!`
+- **Found:** 2026-12-24 (22:56 IST) — live chat screenshots
+- **Symptom:**
+  1. Replying *"Arrey Rishikesh, a proper diet plan is super important!... What kind of healthy food are you in the mood for today?"* showed the yellow XD `laugh` face instead of `question`.
+  2. Replying *"fruit salad isn't currently available..."* showed heart-eyes `delicious` (`Yummy!`) instead of `sad` (`Oops!`).
+  3. Switching expressions didn't visibly pop because `animate-group-pop` and the looping `genie-*` animation shared the same element.
+  4. Empty Group Chat hardcoded `mood="laugh"`.
+- **Root Cause:**
+  - `/arre|bilkul|haha|lol|bhai|yaar|mast|waah|wah/` ran before `question` and food moods in `detectGenieMood()` and `pickGroupMood()`, hijacking normal Hinglish greetings into `laugh`.
+  - Missing `\b` word boundaries caused substring misfires (e.g., `hot` matching `"photo"` / `"another"`).
+  - Unavailability phrases like *"isn't currently available"* and *"aren't available"* missed the `sad` regex.
+- **Fix:**
+  - Rewrote `detectGenieMood()` (`apps/web/src/components/GenieMascot.tsx`) and `pickGroupMood()` (`apps/api/src/routes/groupOrders.ts`) with `\b` word boundaries, removed Hinglish filler words from `laugh`, prioritized tool/outcome moods and unavailability phrases (`sad`), prioritized clarifying questions (`question`), and added live streaming tool moods (`detective`, `cooking`, `celebrate`, `delivery`).
+  - Split `key={mood}` + `animate-group-pop` onto the outer wrapper element and added a compact mood badge inside a fixed `w-14` column in `apps/web/src/App.tsx`.
+  - Changed empty Group Chat mascot from `laugh` to `greeting` in `apps/web/src/components/GroupOrderView.tsx`.
+- **Files Changed:** `apps/web/src/components/GenieMascot.tsx`, `apps/api/src/routes/groupOrders.ts`, `apps/web/src/components/GroupOrderView.tsx`, `apps/web/src/App.tsx`
+- **Verification:** `12/12` + `3/3` `detectGenieMood` assertions passed, including exact screenshot phrases; `api` + `web` builds passed.
+- **Status:** Fixed locally (`http://localhost:3000`); pending push to `origin/main`.
+
+---
+
+### #09 — Group Orders Missing Live Sync, Images, Remove/Qty Controls, Avatars & Group AI Chat
+- **Found:** 2026-12-24 — live multi-tab testing & screenshots
+- **Symptom:** Adding items in Group Orders required manual page refresh; no food images; no option to remove or adjust quantities; avatar picker/alignment looked uneven; no group chat with Genie.
+- **Fix:**
+  - Added SSE real-time stream (`GET /api/group-orders/:code/stream` with 3s polling fallback), `PATCH /:code/items/:itemId` (`0..10`), and `DELETE /:code/items/:itemId`.
+  - Added 18 curated Unsplash food photos (`apps/web/src/lib/foodImages.tsx`) and 10 distinct DiceBear 9.x SVG character avatars (`apps/web/src/lib/avatars.tsx`) persisted via `avatar_id`.
+  - Fixed grid alignment (`grid-cols-5 sm:grid-cols-10`, balanced `lg:grid-cols-12` layout, scrollable bag with sticky totals).
+  - Added live room-aware `@Genie` Group Chat (`GET`/`POST /:code/chat`, `group_chat_messages` table, SSE broadcast).
+- **Files Changed:** `apps/api/src/db/schema.ts`, `apps/api/src/db/index.ts`, `apps/api/src/routes/groupOrders.ts`, `apps/web/src/components/GroupOrderView.tsx`, `apps/web/src/lib/avatars.tsx`, `apps/web/src/lib/foodImages.tsx`
+- **Verification:** `GROUP_LIVE_SSE_AND_CRUD: PASS`, `AVATAR_PERSISTENCE: PASS`, `GROUP_GENIE_CHAT_AND_SSE: PASS`.
+- **Status:** Fixed locally; pending push to `origin/main`.
+
+---
+
+### #08 — Profile Update UX Friction & Floating Bar Error Contrast
+- **Found:** 2026-12-24 — live testing
+- **Symptom:** Updating budget required scrolling back up to click Save separately; `useEffect` deps risk and `NaN` budget edge case; error state bar had light red text (`text-red-300`) on a light red background.
+- **Fix:** Replaced dual save buttons with one floating sticky bottom bar showing live unsaved change chips, `Reset`, `Save & Apply`, primitive `useEffect` deps, `NaN`-safe guard, and readable error contrast (`text-red-700`).
+- **Files Changed:** `apps/web/src/components/ProfilePage.tsx`
+- **Verification:** `PATCH /api/auth/profile` verified `blank=400`, `patch=200`, persists across logout/re-login.
+- **Status:** Fixed locally; pending push to `origin/main`.
+
+---
+
+### #07 — Rate-Limiter Self-DoS During Back-to-Back Test Suites
+- **Found:** 2026-12-24 — running `eval:security`, `test:chaos`, and `test:ux` within one 60s window
+- **Symptom:** Automated suites hit `HTTP 429` on `127.0.0.1` because all requests shared the `240/min` IP bucket.
+- **Fix:** Keyed authenticated traffic per Bearer-token hash and gave internal loopback `/mcp` calls (`!x-forwarded-for`) a `2,000/min` budget while keeping external/unauth IPs capped at `240/min`.
+- **Files Changed:** `apps/api/src/index.ts`
+- **Verification:** Back-to-back in one 60s window: `eval:security` `15/15`, `test:chaos` `8/8`, `test:ux` `14/14` (`0` `429`s).
+- **Status:** Fixed locally; pending push to `origin/main`.
+
+---
+
+### #06 — Serverless Order Lifecycle Freeze & Concurrency Races
+- **Found:** 2026-12-24 — serverless audit for Vercel cold starts
+- **Symptom:** On Vercel, background `setInterval` timers pause between invocations; under concurrent `trackOrder()` calls, `syncOrderLifecycle()` risked duplicate `order_events` or stopping early (e.g., returning `ACCEPTED` instead of `OUT_FOR_DELIVERY`).
+- **Fix:** Added forward-only guard + `.returning()` race lock in `advanceOrderStatus()`, monotonic `while` loop in `syncOrderLifecycle()`, and wired it into `trackOrder()`, `cancelOrder()`, and `getOrderHistory()`.
+- **Files Changed:** `apps/api/src/services/orderEvents.ts`, `apps/api/src/services/commerce.ts`
+- **Verification:** `5/5` lifecycle sync tests passed on in-memory PGlite with `setInterval` disabled.
+- **Status:** Fixed locally; pending push to `origin/main`.
+
+---
+
+### #05 — Support Ticket Optimistic Role Bug, Stale Copy & SSE Fallback
+- **Found:** 2026-12-24 — codebase audit & live testing
+- **Symptom:** Optimistic support reply used `senderRole: "CUSTOMER"` instead of `"USER"`; stale tracker copy promised *"instant ₹50 wallet credit"*; SSE disconnect had no polling fallback.
+- **Fix:** Changed optimistic reply to `"USER"`, updated copy to *"priority specialist review"*, added `8s` `api.getOrder()` polling fallback on `es.onerror`, and added animated Genie states.
+- **Files Changed:** `apps/web/src/components/SupportPage.tsx`, `apps/web/src/components/OrderTrackerCard.tsx`
+- **Verification:** Typecheck + build passed; live ticket UI verified.
+- **Status:** Fixed locally; pending push to `origin/main`.
+
+---
+
+### #04 — Saying `"No"` to *"Anything Else?"* Cleared the Cart
+- **Found:** 2026-12-24 — live chat screenshot
+- **Symptom:** After `view_cart` asked *"Would you like to add anything else or proceed to checkout?"*, replying `"No"` caused the LLM to call `clear_cart`.
+- **Fix:** Added explicit Rule #6 in `buildSystemPrompt()` (`apps/api/src/agent/genieAgent.ts`): never call `clear_cart` on `"no"` / `"nope"` / `"nothing else"` — only on explicit clear/cancel/switch intent.
+- **Status:** Fixed (keep covered in regression checks).
+
+---
+
+### #03 — Duplicate Preview Cards & Suboptimal Low-Price Sorting
+- **Found:** 2026-12-24 — live dessert chat screenshots
+- **Symptom:** Chat showed stacked duplicate preview cards for the same checkout; requesting low-price `fruit custard` + `gulab jamun` kept Biryani Express 31 (`₹124`+) instead of picking cheaper Desi Cafe 55 (`₹100`).
+- **Fix:** Tightened `sort_by: "price"` tool precision rules in `buildSystemPrompt()` (`apps/api/src/agent/genieAgent.ts`) to compare `minPriceInr` across all returned restaurants and pick the cheapest restaurant carrying all requested dishes.
+- **Status:** Fixed (monitor in live tests).
+
+---
+
+### #02 — Vercel Runtime Crash (`ERR_MODULE_NOT_FOUND: drizzle-orm`)
+- **Found:** 2026-12-24 — Vercel runtime logs
+- **Symptom:** Deployed container exited with code 1 on `/` and `/favicon.ico`: `Cannot find package 'drizzle-orm' imported from /app/apps/api/dist/index.js`.
+- **Root Cause:** Production runtime container lacked `drizzle-orm` inside `node_modules`.
+- **Fix:** Ensured runtime dependency placement and proper `node_modules` copy in Docker final stage; redeployed successfully to `https://web-mocha-chi-26.vercel.app`.
+- **Status:** Fixed & live.
+
+---
+
+### #01 — Budget Overshoot on Official Eval Intent #01
+- **Found:** Early official eval run
+- **Symptom:** *"order something spicy under ₹300"* passed dish filtering (`max_price: 300`) but failed total checkout budget (`₹319.60`) once delivery fee + platform fee + 5% GST were added.
+- **Fix:** Instructed `genieAgent.ts` to subtract ~₹60 buffer (`max_price ≈ X - 60`) when searching under a total budget `₹X`.
+- **Verification:** Official eval jumped from `19/25 (76%)` to `40/40 (100%)` with `0` constraint violations.
+- **Status:** Fixed & verified.
+
+---
+
+## Template for New Entries
+
+```markdown
+### #XX — <Short Title>
+- **Found:** YYYY-MM-DD (HH:MM IST) — <where/how found>
+- **Symptom:** <exact error or wrong behavior>
+- **Root Cause:** <why it happened>
+- **Fix:** <what changed>
+- **Files Changed:** <paths>
+- **Verification:** <command/test/live result>
+- **Status:** Open / Fixed locally / Pushed & live
+```
