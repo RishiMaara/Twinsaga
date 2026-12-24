@@ -1,0 +1,41 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: twiggy
+      POSTGRES_PASSWORD: twiggy_password
+      POSTGRES_DB: twiggy_genie
+    ports:
+      - "5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U twiggy -d twiggy_genie"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  twiggy-genie:
+    build: .
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    ports:
+      - "3000:3000"
+    environment:
+      PORT: 3000
+      NODE_ENV: production
+      DATABASE_URL: postgres://twiggy:twiggy_password@postgres:5432/twiggy_genie
+      ORDER_SIM_INTERVAL_MS: 15000
+      HIGH_VALUE_THRESHOLD_INR: 2000
+      CONFIRMATION_TTL_MINUTES: 10
+      # Add your preferred LLM key below (optional — smart deterministic planner runs if blank)
+      # GEMINI_API_KEY: ${GEMINI_API_KEY}
+      # GROQ_API_KEY: ${GROQ_API_KEY}
+      # OPENAI_API_KEY: ${OPENAI_API_KEY}
+      # OPENROUTER_API_KEY: ${OPENROUTER_API_KEY}
+
+volumes:
+  pgdata:
