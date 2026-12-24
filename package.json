@@ -25,6 +25,7 @@
     "test:1000": "npm run test:1000 --workspace=@twiggy/evals",
     "test:incidents": "npm run test:incidents --workspace=@twiggy/evals",
     "test:deep": "npm run test:deep --workspace=@twiggy/evals",
+    "test:ux": "npm run test:ux --workspace=@twiggy/evals",
     "typecheck": "npm run typecheck --workspace=@twiggy/shared && npm run typecheck --workspace=@twiggy/api && npm run typecheck --workspace=@twiggy/web && npm run typecheck --workspace=@twiggy/evals"
   },
   "devDependencies": {

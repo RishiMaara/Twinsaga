@@ -13,6 +13,7 @@
     "test:1000": "tsx src/run-1000.ts",
     "test:incidents": "tsx src/run-incidents.ts",
     "test:deep": "tsx src/run-deep.ts",
+    "test:ux": "tsx src/run-human-ux.ts",
     "typecheck": "tsc -p tsconfig.json --noEmit"
   },
   "dependencies": {
