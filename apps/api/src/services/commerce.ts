@@ -64,11 +64,54 @@ export interface SearchRestaurantsParams {
   limit?: number;
 }
 
+// Short-TTL in-memory cache for static catalog rows (120 restaurants / 3,000 dishes).
+// Safety checks (diet/allergens) STILL run fresh per user on every call, and addToCart
+// / previewOrder / placeOrder always bypass this cache and read Postgres directly.
+const CATALOG_CACHE_TTL_MS = 60_000;
+const cityCatalogCache = new Map<
+  string,
+  {
+    expiresAt: number;
+    restRows: Array<typeof schema.restaurants.$inferSelect>;
+    dishRows: Array<typeof schema.dishes.$inferSelect>;
+  }
+>();
+const menuCatalogCache = new Map<
+  string,
+  {
+    expiresAt: number;
+    rest: typeof schema.restaurants.$inferSelect | null;
+    dishes: Array<typeof schema.dishes.$inferSelect>;
+  }
+>();
+
+async function loadCityCatalogCached(city: string) {
+  const cached = cityCatalogCache.get(city);
+  if (cached && cached.expiresAt > Date.now()) {
+    return cached;
+  }
+  const db = getDb();
+  const restRows = await db
+    .select()
+    .from(schema.restaurants)
+    .where(eq(schema.restaurants.city, city));
+  const restIds = restRows.map((r) => r.id);
+  const dishRows =
+    restIds.length > 0
+      ? await db
+          .select()
+          .from(schema.dishes)
+          .where(and(inArray(schema.dishes.restaurantId, restIds), eq(schema.dishes.isAvailable, true)))
+      : [];
+  const entry = { expiresAt: Date.now() + CATALOG_CACHE_TTL_MS, restRows, dishRows };
+  cityCatalogCache.set(city, entry);
+  return entry;
+}
+
 export async function searchRestaurants(
   user: UserProfile,
   params: SearchRestaurantsParams = {}
 ) {
-  const db = getDb();
   const targetCity = params.city ? resolveCity(params.city).name : user.city;
   const userDiet = normalizeDiet(params.diet ?? user.diet);
   const excludedAllergens = normalizeAllergens([
@@ -80,10 +123,7 @@ export async function searchRestaurants(
   const openOnly = params.openOnly ?? true;
   const limit = Math.max(1, Math.min(25, params.limit ?? 10));
 
-  const restRows = await db
-    .select()
-    .from(schema.restaurants)
-    .where(eq(schema.restaurants.city, targetCity));
+  const { restRows, dishRows: allCityDishes } = await loadCityCatalogCached(targetCity);
 
   const filteredRests = openOnly ? restRows.filter((r) => r.isOpen) : restRows;
   if (filteredRests.length === 0) {
@@ -95,11 +135,8 @@ export async function searchRestaurants(
     };
   }
 
-  const restIds = filteredRests.map((r) => r.id);
-  const dishRows = await db
-    .select()
-    .from(schema.dishes)
-    .where(and(inArray(schema.dishes.restaurantId, restIds), eq(schema.dishes.isAvailable, true)));
+  const openRestIds = new Set(filteredRests.map((r) => r.id));
+  const dishRows = allCityDishes.filter((d) => openRestIds.has(d.restaurantId));
 
   const dishesByRest = new Map<string, Array<typeof schema.dishes.$inferSelect>>();
   for (const d of dishRows) {
@@ -271,23 +308,32 @@ export async function getMenu(
     safeOnly?: boolean;
   }
 ) {
-  const db = getDb();
-  const [rRows, allDishes] = await Promise.all([
-    db
-      .select()
-      .from(schema.restaurants)
-      .where(eq(schema.restaurants.id, restaurantId))
-      .limit(1),
-    db
-      .select()
-      .from(schema.dishes)
-      .where(eq(schema.dishes.restaurantId, restaurantId)),
-  ]);
-
-  if (rRows.length === 0) {
+  let cached = menuCatalogCache.get(restaurantId);
+  if (!cached || cached.expiresAt <= Date.now()) {
+    const db = getDb();
+    const [rRows, dishes] = await Promise.all([
+      db
+        .select()
+        .from(schema.restaurants)
+        .where(eq(schema.restaurants.id, restaurantId))
+        .limit(1),
+      db
+        .select()
+        .from(schema.dishes)
+        .where(eq(schema.dishes.restaurantId, restaurantId)),
+    ]);
+    cached = {
+      expiresAt: Date.now() + CATALOG_CACHE_TTL_MS,
+      rest: rRows[0] ?? null,
+      dishes,
+    };
+    menuCatalogCache.set(restaurantId, cached);
+  }
+  if (!cached.rest) {
     throw new TwiggyError(ErrorCodes.NOT_FOUND, `Restaurant "${restaurantId}" not found.`, 404);
   }
-  const rest = rRows[0];
+  const rest = cached.rest;
+  const allDishes = cached.dishes;
 
   const queryLower = (options?.query ?? "").trim().toLowerCase();
   const catLower = (options?.category ?? "").trim().toLowerCase();
