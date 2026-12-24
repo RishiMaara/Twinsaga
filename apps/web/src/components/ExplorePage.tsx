@@ -49,8 +49,31 @@ interface MenuDish {
 // search, cuisine, price, sort, and menu opens. Keyed by user safety profile so changing
 // diet/allergens/city immediately invalidates stale safety badges.
 const restListCache = new Map<string, RestCard[]>();
+const restListInflight = new Map<string, Promise<RestCard[]>>();
 const menuDishesCache = new Map<string, MenuDish[]>();
 const menuInflight = new Map<string, Promise<MenuDish[]>>();
+
+export function getExploreProfileKey(user: UserProfile): string {
+  return `${user.city}|${user.diet}|${[...user.allergens].sort().join(",")}`;
+}
+
+export function getCachedExploreRestaurants(user: UserProfile): RestCard[] {
+  return restListCache.get(`${getExploreProfileKey(user)}|spicy=0`) ?? [];
+}
+
+/** Background warm-up so even the VERY FIRST click on Explore opens in 0ms. */
+export function prefetchExploreCatalog(user: UserProfile): void {
+  const key = `${getExploreProfileKey(user)}|spicy=0`;
+  if (restListCache.has(key) || restListInflight.has(key)) return;
+  const p = api
+    .listRestaurants(user.city, { limit: 25 })
+    .then((res) => {
+      restListCache.set(key, res.restaurants);
+      return res.restaurants;
+    })
+    .finally(() => restListInflight.delete(key));
+  restListInflight.set(key, p);
+}
 
 export const ExplorePage: React.FC<{
   user: UserProfile;
@@ -166,6 +189,8 @@ export const ExplorePage: React.FC<{
   };
 
   const handleAdd = async (dish: MenuDish) => {
+    // Instant toast feedback for safe dishes; unsafe dishes always wait for real server block!
+    if (dish.safeForUser) showToast(`Adding ${dish.name}...`);
     try {
       const cart = await api.addToCart(dish.id, 1, false);
       onCartChanged(cart);

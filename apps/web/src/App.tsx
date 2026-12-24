@@ -46,7 +46,7 @@ import { RichText } from "./components/RichText";
 import { OrderTrackerCard } from "./components/OrderTrackerCard";
 import { GroupOrderView } from "./components/GroupOrderView";
 import { ProfilePage } from "./components/ProfilePage";
-import { ExplorePage } from "./components/ExplorePage";
+import { ExplorePage, getCachedExploreRestaurants, prefetchExploreCatalog } from "./components/ExplorePage";
 import { OrdersPage } from "./components/OrdersPage";
 import { ArchitecturePage } from "./components/ArchitecturePage";
 import { SupportPage } from "./components/SupportPage";
@@ -269,8 +269,9 @@ export default function App() {
 
   const bootstrapSession = async (u: UserProfile) => {
     setUser(u);
-    await refreshData(u);
-    const conv = await api.createConversation();
+    // Warm Explore catalog immediately so even the very first click opens in 0ms!
+    prefetchExploreCatalog(u);
+    const [, conv] = await Promise.all([refreshData(u), api.createConversation()]);
     setConvId(conv.id);
     setMessages([]);
     setPendingCfm({ id: null, requiresHV: false, total: null });
@@ -467,10 +468,16 @@ export default function App() {
 
   const openGroupModal = async () => {
     if (!user) return;
+    // Open modal immediately using cached restaurants — zero frozen button click!
+    const cached = getCachedExploreRestaurants(user);
+    if (cached.length > 0) {
+      setGroupRestList(cached);
+      setGroupRestId((prev) => prev || cached[0]?.id || "");
+    }
+    setShowGroupModal(true);
     const res = await api.listRestaurants(user.city, { limit: 15 });
     setGroupRestList(res.restaurants);
-    setGroupRestId(res.restaurants[0]?.id ?? "");
-    setShowGroupModal(true);
+    setGroupRestId((prev) => prev || res.restaurants[0]?.id || "");
   };
 
   const handleCreateGroup = async () => {

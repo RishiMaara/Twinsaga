@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from "react";
 import { AlertCircle, Camera, CheckCircle2, LifeBuoy, MessageSquare, Send, ShieldCheck, Wallet, XCircle } from "lucide-react";
-import { api } from "../api";
+import { api, getStoredToken } from "../api";
 import type { OrderSummary } from "../types";
 import { readFilesAsDataUrls, ReportIssueModal } from "./ReportIssueModal";
 
@@ -33,12 +33,22 @@ const POLICIES = [
   },
 ];
 
+const walletCacheByToken = new Map<
+  string,
+  {
+    balanceInr: number;
+    transactions: Array<{ id: string; orderId: string | null; kind: string; amountInr: number; reason: string; createdAt: string }>;
+  }
+>();
+const ticketsCacheByToken = new Map<string, Ticket[]>();
+
 export const SupportPage: React.FC<{ orders: OrderSummary[] }> = ({ orders }) => {
+  const tokenKey = getStoredToken() ?? "anon";
   const [wallet, setWallet] = useState<{
     balanceInr: number;
     transactions: Array<{ id: string; orderId: string | null; kind: string; amountInr: number; reason: string; createdAt: string }>;
-  } | null>(null);
-  const [tickets, setTickets] = useState<Ticket[]>([]);
+  } | null>(() => walletCacheByToken.get(tokenKey) ?? null);
+  const [tickets, setTickets] = useState<Ticket[]>(() => ticketsCacheByToken.get(tokenKey) ?? []);
   const [activeTicketId, setActiveTicketId] = useState<string | null>(null);
   const [selectedOrder, setSelectedOrder] = useState<OrderSummary | null>(null);
 
@@ -51,6 +61,8 @@ export const SupportPage: React.FC<{ orders: OrderSummary[] }> = ({ orders }) =>
 
   const load = async () => {
     const [w, t] = await Promise.all([api.getWallet(), api.getSupportTickets()]);
+    walletCacheByToken.set(tokenKey, w);
+    ticketsCacheByToken.set(tokenKey, t.tickets);
     setWallet(w);
     setTickets(t.tickets);
   };

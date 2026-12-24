@@ -47,7 +47,7 @@ async function fetchWeather(cityName: string): Promise<{ tempC: number; code: nu
   if (liveEnabled) {
     try {
       const controller = new AbortController();
-      const timeout = setTimeout(() => controller.abort(), 3000);
+      const timeout = setTimeout(() => controller.abort(), 1200);
       const url = `https://api.open-meteo.com/v1/forecast?latitude=${city.lat}&longitude=${city.lng}&current=temperature_2m,weather_code`;
       const res = await fetch(url, { signal: controller.signal });
       clearTimeout(timeout);
