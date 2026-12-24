@@ -262,12 +262,28 @@ export async function initDatabase(options?: { dataDir?: string; inMemory?: bool
   if (dbInstance) return dbInstance;
 
   const databaseUrl = process.env.DATABASE_URL?.trim();
+  const directUrl = process.env.DATABASE_URL_UNPOOLED?.trim() || databaseUrl;
   if (databaseUrl && !options?.inMemory) {
+    // Neon best practice: run DDL schema bootstrap over the direct (non-pooled) connection
+    // and serve runtime app traffic from the pooled (-pooler) connection via node-postgres.
+    if (directUrl) {
+      const schemaClient = new pg.Client({
+        connectionString: directUrl,
+        connectionTimeoutMillis: 20_000,
+      });
+      await schemaClient.connect();
+      try {
+        await schemaClient.query(SCHEMA_SQL);
+      } finally {
+        await schemaClient.end();
+      }
+    }
     pgPool = new pg.Pool({
       connectionString: databaseUrl,
       max: 15,
+      idleTimeoutMillis: 30_000,
+      connectionTimeoutMillis: 20_000,
     });
-    await pgPool.query(SCHEMA_SQL);
     dbInstance = drizzlePg(pgPool, { schema });
     dbMode = "postgres";
     return dbInstance;

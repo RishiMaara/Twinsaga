@@ -9,3 +9,4 @@ build/
 Thumbs.db
 coverage/
 packages/evals/results/latest-tmp*
+.neon
