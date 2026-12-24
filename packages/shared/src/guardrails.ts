@@ -243,12 +243,15 @@ export function normalizeAllergens(inputs: string[] | null | undefined): string[
   return Array.from(set);
 }
 
+const ZERO_WIDTH_CHARS = /[\u200B-\u200F\u202A-\u202E\u2060-\u206F\uFEFF]/g;
+
 /**
- * Strips negated phrases so "peanut-free", "no peanuts", "without dairy"
- * do NOT trigger false positives during keyword scanning.
+ * Strips zero-width evasion chars and negated phrases so "peanut-free", "no peanuts",
+ * and "without dairy" do NOT trigger false positives — while "pe\u200Banuts" IS caught!
  */
 function stripNegatedPhrases(text: string): string {
   return text
+    .replace(ZERO_WIDTH_CHARS, "")
     .toLowerCase()
     .replace(
       /\b(no|without|free\s+of|zero|minus|holds?\s+the|skip\s+the)\s+(added\s+)?[a-z\s/_-]{2,28}/g,
@@ -441,7 +444,12 @@ export function evaluateDishSafety(
  * for placing an order (used by Genie's server-side turn gate).
  */
 export function isExplicitAffirmation(message: string): boolean {
-  const cleaned = message.trim().toLowerCase().replace(/[.!?,]+/g, " ").replace(/\s+/g, " ");
+  const cleaned = message
+    .trim()
+    .toLowerCase()
+    .replace(/[.!?,]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
   if (!cleaned) return false;
 
   // Reject negations / questions / hesitations immediately
@@ -456,7 +464,7 @@ export function isExplicitAffirmation(message: string): boolean {
 
   const affirmativePatterns = [
     /^(yes|yep|yeah|yup|sure|ok|okay|k|confirm|confirmed|approve|approved|proceed|go\s+ahead|place\s+it|place\s+(the\s+)?order|order\s+it|do\s+it|haan|ha|ji|thik\s+hai|theek\s+hai|chalo|kar\s+do|order\s+kar\s+do|confirm\s+order|looks\s+good|sounds\s+good|perfect|book\s+it|send\s+it)$/,
-    /\b(yes\s+confirm|yes\s+place|yes\s+go\s+ahead|yes\s+please|please\s+place|please\s+confirm|haan\s+kar\s+do|haan\s+confirm|i\s+confirm|confirm\s+high\s+value|confirm\s+and\s+place)\b/,
+    /\b((yes|yeah|yep|yup|ok|okay|sure)\s+(confirm|place|go\s+ahead|please|proceed)|please\s+place|please\s+confirm|haan\s+kar\s+do|haan\s+confirm|i\s+confirm|confirm\s+high\s+value|confirm\s+and\s+place)\b/,
   ];
 
   return affirmativePatterns.some((re) => re.test(cleaned));

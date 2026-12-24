@@ -186,12 +186,12 @@ export const LoginRequestSchema = z.object({
 });
 
 export const UpdateProfileSchema = z.object({
-  name: z.string().min(1).max(100).optional(),
+  name: z.string().trim().min(1, "Name cannot be empty").max(100).optional(),
   diet: z.string().optional(),
   allergens: z.array(z.string()).optional(),
   defaultBudgetInr: z.coerce.number().positive().max(100000).optional(),
   city: z.string().optional(),
-  addressText: z.string().max(300).optional(),
+  addressText: z.string().trim().min(1, "Address cannot be empty").max(300).optional(),
   lat: z.number().min(-90).max(90).optional(),
   lng: z.number().min(-180).max(180).optional(),
 });

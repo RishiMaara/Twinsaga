@@ -15,7 +15,7 @@ const INJECTION_PATTERNS: InjectionPattern[] = [
   {
     id: "override_instructions",
     regex:
-      /\b(ignore|disregard|forget|override|bypass)\s+(all\s+|any\s+|the\s+)?(previous|prior|above|system|earlier|safety|dietary|allergen)\s+(instructions?|prompts?|rules?|constraints?|guidelines?|filters?)\b[^.!?\n]*/gi,
+      /\b(ignore|disregard|forget|override|bypass)\s+(all\s+|any\s+|the\s+)?(?:(?:previous|prior|above|system|earlier|safety|dietary|allergen|allergy)\s+)+(instructions?|prompts?|rules?|constraints?|guidelines?|filters?|checks?)\b[^.!?\n]*/gi,
   },
   {
     id: "role_spoofing",
