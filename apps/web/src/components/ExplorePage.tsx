@@ -1,7 +1,8 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import { ArrowLeft, ArrowUpDown, Check, ChevronDown, Clock, Flame, IndianRupee, Lock, Plus, Search, ShieldCheck, Sparkles, Star } from "lucide-react";
+import { ArrowLeft, ArrowUpDown, Check, ChevronDown, Clock, Eye, EyeOff, Flame, IndianRupee, Lock, Plus, Search, ShieldAlert, ShieldCheck, Sparkles, Star, X } from "lucide-react";
 import { api } from "../api";
 import { FoodImage, getDishImageUrl, getDishVariantInfo, getRestaurantImageUrl } from "../lib/foodImages";
+import { playAvatarSound, playBudgetTierSound, playSound } from "../lib/sounds";
 import { GenieMascot, pickVariedLine, triggerGenieReaction } from "./GenieMascot";
 import type { CartState, UserProfile } from "../types";
 
@@ -64,6 +65,252 @@ const BLOCK_LINES = [
 ];
 
 const CUISINES = ["All", "South Indian", "North Indian", "Biryani", "Chinese", "Street Food", "Healthy", "Desserts", "Seafood"];
+
+const CUISINE_THEMES: Record<
+  string,
+  {
+    icon: string;
+    particles: string[];
+    activeClass: string;
+    iconClass?: string;
+    tagline: string;
+    mood: "greeting" | "spicy" | "delicious" | "celebrate" | "cooking";
+  }
+> = {
+  All: {
+    icon: "✨",
+    particles: ["✨", "🍽️", "🌟", "🎉", "✨"],
+    activeClass: "bg-orange-500 text-white border-orange-500 shadow-md shadow-orange-500/30",
+    tagline: "Showing every safe kitchen nearby!",
+    mood: "greeting",
+  },
+  "South Indian": {
+    icon: "🌿",
+    particles: ["🌿", "🍃", "🥥", "🌿", "🍃"],
+    activeClass: "bg-gradient-to-r from-emerald-700 via-green-600 to-lime-600 text-white border-emerald-500 shadow-md shadow-emerald-600/35",
+    iconClass: "leaf-sway",
+    tagline: "Fresh banana-leaf vibes & crispy dosas!",
+    mood: "delicious",
+  },
+  "North Indian": {
+    icon: "🍛",
+    particles: ["🍛", "🫓", "🧈", "✨", "🥘"],
+    activeClass: "bg-gradient-to-r from-amber-600 via-orange-600 to-red-600 text-white border-amber-500 shadow-md shadow-amber-600/35",
+    tagline: "Royal tandoor, butter naan & rich curries!",
+    mood: "cooking",
+  },
+  Biryani: {
+    icon: "🍲",
+    particles: ["🍚", "🔥", "✨", "🌿", "🍲"],
+    activeClass: "bg-gradient-to-r from-yellow-600 via-amber-600 to-orange-700 text-white border-amber-400 shadow-md shadow-amber-500/40",
+    tagline: "Dum-cooked saffron aroma rising hot!",
+    mood: "celebrate",
+  },
+  Chinese: {
+    icon: "🍜",
+    particles: ["🍜", "🥢", "🔥", "🥟", "✨"],
+    activeClass: "bg-gradient-to-r from-red-600 via-rose-600 to-orange-500 text-white border-red-400 shadow-md shadow-red-500/35",
+    tagline: "High-flame wok toss incoming!",
+    mood: "spicy",
+  },
+  "Street Food": {
+    icon: "🥙",
+    particles: ["🌶️", "🍋", "🥙", "✨", "💥"],
+    activeClass: "bg-gradient-to-r from-fuchsia-600 via-pink-600 to-orange-500 text-white border-pink-400 shadow-md shadow-pink-500/35",
+    tagline: "Crunchy, tangy, spicy chaat party!",
+    mood: "celebrate",
+  },
+  Healthy: {
+    icon: "🥗",
+    particles: ["🥬", "🥗", "💧", "🌱", "🍃"],
+    activeClass: "bg-gradient-to-r from-emerald-600 via-teal-600 to-green-500 text-white border-emerald-400 shadow-md shadow-emerald-500/30",
+    iconClass: "leaf-sway",
+    tagline: "Crisp garden-fresh & feel-good bowls!",
+    mood: "greeting",
+  },
+  Desserts: {
+    icon: "🍰",
+    particles: ["🍰", "🍨", "🍓", "💖", "✨"],
+    activeClass: "bg-gradient-to-r from-pink-500 via-rose-500 to-amber-500 text-white border-pink-400 shadow-md shadow-pink-500/35",
+    tagline: "Sweet tooth mode unlocked!",
+    mood: "delicious",
+  },
+  Seafood: {
+    icon: "🌊",
+    particles: ["🌊", "🐟", "🦐", "🫧", "🌊"],
+    activeClass: "bg-gradient-to-r from-cyan-600 via-sky-600 to-blue-600 text-white border-cyan-400 shadow-md shadow-cyan-500/35",
+    iconClass: "wave-bob",
+    tagline: "Coastal catch fresh off the wave!",
+    mood: "greeting",
+  },
+};
+
+const CITY_IMAGE_MAP: Record<string, string> = {
+  Bengaluru: "/images/city_bengaluru.jpg",
+  Mumbai: "/images/city_mumbai.jpg",
+  Delhi: "/images/city_delhi.jpg",
+  Hyderabad: "/images/city_hyderabad.jpg",
+  Chennai: "/images/city_chennai.jpg",
+  Pune: "/images/city_pune.jpg",
+};
+
+const CITY_TAGLINES: Record<string, string[]> = {
+  Chennai: [
+    "Marina waves & hot crisp dosas waiting!",
+    "Filter kaapi vibes meet live safety guards!",
+    "From Mylapore flavors to sizzling biryani!",
+  ],
+  Bengaluru: [
+    "Garden City cravings, zero allergy guesswork!",
+    "Indiranagar bites & cozy cafe picks live!",
+    "Crispy dosas to fiery bowls — checked in code!",
+  ],
+  Mumbai: [
+    "Arabian Sea breeze & spicy street food energy!",
+    "Bandra bites guarded live for your profile!",
+    "From vada pav dreams to late-night feasts!",
+  ],
+  Delhi: [
+    "Royal flavors & tangy chaat near India Gate!",
+    "Old-world spice, modern safety verification!",
+    "Piping hot parathas & kebabs checked live!",
+  ],
+  Hyderabad: [
+    "Charminar-worthy dum biryani aroma rising!",
+    "Bold spices, royal feasts & allergen shields!",
+    "Pearl City kitchens filtered just for you!",
+  ],
+  Pune: [
+    "Misty Sahyadri vibes & cozy Maharashtrian eats!",
+    "Koregaon Park picks checked live for safety!",
+    "From spicy misal energy to healthy bowls!",
+  ],
+};
+
+function resolveExploreTheme(
+  cuisine: string,
+  query: string,
+  spicyOnly: boolean,
+  under300: boolean
+): { id: string; badge: string | null; badgeClass: string } {
+  const c = cuisine.toLowerCase();
+  const q = query.trim().toLowerCase();
+  const pick = (id: string, badge: string, badgeClass: string) => ({ id, badge, badgeClass });
+
+  if (c === "south indian") return pick("south-indian", "🌿 Banana-Leaf Theme", "bg-emerald-600 text-white");
+  if (c === "north indian") return pick("north-indian", "🍛 Royal Tandoor Theme", "bg-amber-600 text-white");
+  if (c === "biryani") return pick("biryani", "🍲 Dum Biryani Theme", "bg-yellow-600 text-white");
+  if (c === "chinese") return pick("chinese", "🍜 Wok Flame Theme", "bg-red-600 text-white");
+  if (c === "street food") return pick("street-food", "🥙 Chaat Street Theme", "bg-fuchsia-600 text-white");
+  if (c === "healthy") return pick("healthy", "🥗 Fresh Garden Theme", "bg-teal-600 text-white");
+  if (c === "desserts") return pick("desserts", "🍰 Sweet Boutique Theme", "bg-pink-600 text-white");
+  if (c === "seafood") return pick("seafood", "🌊 Coastal Wave Theme", "bg-sky-600 text-white");
+
+  // Auto-theme for primary search keywords!
+  if (/\b(dosa|idli|vada|sambar|uttapam|pongal|appam|upma|south|chettinad|rasam)\b/.test(q)) {
+    return pick("south-indian", "🌿 Banana-Leaf Theme", "bg-emerald-600 text-white");
+  }
+  if (/\b(biryani|dum|pulao|hyderabadi)\b/.test(q)) {
+    return pick("biryani", "🍲 Dum Biryani Theme", "bg-yellow-600 text-white");
+  }
+  if (/\b(noodles|hakka|manchurian|momos|fried rice|chinese|schezwan|chowmein|wok)\b/.test(q)) {
+    return pick("chinese", "🍜 Wok Flame Theme", "bg-red-600 text-white");
+  }
+  if (/\b(paneer|naan|roti|butter|tikka|paratha|north|dal|chole|rajma|tandoor|kulcha|thali)\b/.test(q)) {
+    return pick("north-indian", "🍛 Royal Tandoor Theme", "bg-amber-600 text-white");
+  }
+  if (/\b(chaat|puri|bhaji|pav|samosa|kachori|street|bhel|sev)\b/.test(q)) {
+    return pick("street-food", "🥙 Chaat Street Theme", "bg-fuchsia-600 text-white");
+  }
+  if (/\b(salad|sprouts?|healthy|bowl|oats|smoothie|soup|quinoa|fit)\b/.test(q)) {
+    return pick("healthy", "🥗 Fresh Garden Theme", "bg-teal-600 text-white");
+  }
+  if (/\b(dessert|sweet|gulab|rasmalai|custard|kheer|cake|ice cream|halwa|brownie|payasam)\b/.test(q)) {
+    return pick("desserts", "🍰 Sweet Boutique Theme", "bg-pink-600 text-white");
+  }
+  if (/\b(fish|prawn|crab|seafood|surmai|pomfret|coastal|shrimp|salmon)\b/.test(q)) {
+    return pick("seafood", "🌊 Coastal Wave Theme", "bg-sky-600 text-white");
+  }
+  if (/\b(spicy|fiery|chilli|chili|mirchi|hot|peri|kolhapuri)\b/.test(q) || spicyOnly) {
+    return pick("spicy", "🔥 Spicy Fire Theme", "bg-orange-600 text-white");
+  }
+  if (under300) return pick("budget", "💰 Saver Deals Theme", "bg-amber-500 text-white");
+  return { id: "all", badge: null, badgeClass: "" };
+}
+
+function getAddBurstMeta(dish: MenuDish): {
+  label: string;
+  mood: "celebrate" | "delicious" | "spicy";
+  badgeClass: string;
+} {
+  const n = dish.name.toLowerCase();
+  if (/\bspecial\b/.test(n)) {
+    return {
+      label: "+1 Chef's Special",
+      mood: "celebrate",
+      badgeClass: "border-amber-400 bg-amber-50 text-amber-800",
+    };
+  }
+  if (/\bcombo\b/.test(n)) {
+    return {
+      label: "+1 Value Combo",
+      mood: "celebrate",
+      badgeClass: "border-violet-400 bg-violet-50 text-violet-800",
+    };
+  }
+  if (/\blarge\b/.test(n)) {
+    return {
+      label: "+1 Feast Size",
+      mood: "delicious",
+      badgeClass: "border-orange-400 bg-orange-50 text-orange-800",
+    };
+  }
+  if (/\bregular\b/.test(n)) {
+    return {
+      label: "+1 Classic",
+      mood: "delicious",
+      badgeClass: "border-emerald-400 bg-emerald-50 text-emerald-800",
+    };
+  }
+  if (dish.spiceLevel >= 3) {
+    return {
+      label: "+1 Fiery Pick",
+      mood: "spicy",
+      badgeClass: "border-red-400 bg-red-50 text-red-700",
+    };
+  }
+  return {
+    label: "+1 Tasty Pick",
+    mood: "delicious",
+    badgeClass: "border-orange-300 bg-white text-orange-700",
+  };
+}
+
+function formatFriendlyBlockReason(dish: MenuDish): string {
+  const first = dish.blockedReasons[0];
+  if (!first) return "Not safe for your profile";
+  const msg = first.message ?? "";
+  if (first.code === "ALLERGEN_VIOLATION") {
+    const match = msg.match(/contains\s+([a-z_\s]+?)(?:\s*\(|$|\.|,)/i);
+    if (match?.[1]) {
+      const cleaned = match[1].replace(/_/g, " ").trim();
+      return `Contains ${cleaned}`;
+    }
+    if (dish.allergens.length > 0) {
+      return `Contains ${dish.allergens[0].replace(/_/g, " ")}`;
+    }
+    return "Has an allergen you blocked";
+  }
+  if (first.code === "DIET_VIOLATION") {
+    if (/jain/i.test(msg)) return "Not Jain-friendly";
+    if (/non[- ]?veg/i.test(msg)) return "Contains meat or fish";
+    if (/egg/i.test(msg)) return "Contains egg";
+    return "Doesn't match your diet";
+  }
+  if (first.code === "RESTAURANT_CLOSED") return "Kitchen is closed";
+  if (first.code === "DISH_UNAVAILABLE") return "Currently sold out";
+  return msg.length > 0 && msg.length <= 34 ? msg : "Allergen warning";
+}
 
 interface RestCard {
   id: string;
@@ -156,7 +403,50 @@ export const ExplorePage: React.FC<{
   const [sortBy, setSortBy] = useState<"relevance" | "eta" | "rating" | "price">("relevance");
   const [sortOpen, setSortOpen] = useState(false);
   const sortRef = useRef<HTMLDivElement | null>(null);
-  const [burstDishId, setBurstDishId] = useState<string | null>(null);
+  const [burstMap, setBurstMap] = useState<
+    Record<string, { key: number; label: string; mood: "celebrate" | "delicious" | "spicy"; badgeClass: string }>
+  >({});
+  const burstTimersRef = useRef<Record<string, number>>({});
+  const [cuisineBurst, setCuisineBurst] = useState<{ id: string; key: number } | null>(null);
+  const [coinBurstKey, setCoinBurstKey] = useState(0);
+  const [searchPlaceholderIdx, setSearchPlaceholderIdx] = useState(0);
+  const [heroTagIdx, setHeroTagIdx] = useState(0);
+
+  const heroTaglines = useMemo(() => {
+    const dietLabel =
+      user.diet === "jain" ? "JAIN" : user.diet === "veg" ? "VEG" : user.diet === "eggetarian" ? "EGGETARIAN" : "NON-VEG";
+    return [
+      `Filtered live for your ${dietLabel} profile${user.allergens.length ? ` • No ${user.allergens.join(", ")}` : ""}`,
+      ...(CITY_TAGLINES[user.city] ?? [`Fresh ${user.city} kitchens verified live for you!`]),
+    ];
+  }, [user.city, user.diet, user.allergens]);
+
+  useEffect(() => {
+    setHeroTagIdx(0);
+    const t = window.setInterval(() => {
+      setHeroTagIdx((i) => (i + 1) % heroTaglines.length);
+    }, 3600);
+    return () => window.clearInterval(t);
+  }, [heroTaglines.length, user.city]);
+
+  const searchPlaceholders = useMemo(
+    () => [
+      `Search "Masala Dosa" in ${user.city}...`,
+      "Craving sizzling Biryani under ₹300?",
+      `Try "Paneer Butter Masala" or "Chaat"...`,
+      user.diet === "jain" ? "Find pure Jain dishes near you..." : `Find spicy ${user.diet} meals nearby...`,
+      "Search kitchens, dishes, or areas...",
+    ],
+    [user.city, user.diet]
+  );
+
+  useEffect(() => {
+    if (query.trim().length > 0) return;
+    const t = window.setInterval(() => {
+      setSearchPlaceholderIdx((i) => (i + 1) % searchPlaceholders.length);
+    }, 3200);
+    return () => window.clearInterval(t);
+  }, [query, searchPlaceholders.length]);
 
   useEffect(() => {
     const onDocClick = (e: MouseEvent) => {
@@ -175,11 +465,8 @@ export const ExplorePage: React.FC<{
   const [menuDishes, setMenuDishes] = useState<MenuDish[]>([]);
   const [menuLoading, setMenuLoading] = useState(false);
   const [safeOnly, setSafeOnly] = useState(false);
-  const [toast, setToast] = useState<{ msg: string; kind: "ok" | "err" } | null>(null);
-
-  const showToast = (msg: string, kind: "ok" | "err" = "ok") => {
-    setToast({ msg, kind });
-    setTimeout(() => setToast(null), 2600);
+  const showToast = (_msg: string, _kind: "ok" | "err" = "ok") => {
+    // Side floating GenieReactionToast handles feedback cleanly (no duplicate top green banner!)
   };
 
   useEffect(() => {
@@ -327,17 +614,34 @@ export const ExplorePage: React.FC<{
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [initialRestaurantId, baseRestaurants, loading]);
 
+  const triggerAddBurst = (dish: MenuDish) => {
+    const meta = getAddBurstMeta(dish);
+    const key = Date.now() + Math.floor(Math.random() * 10000);
+    setBurstMap((prev) => ({ ...prev, [dish.id]: { key, ...meta } }));
+    const oldTimer = burstTimersRef.current[dish.id];
+    if (oldTimer) window.clearTimeout(oldTimer);
+    burstTimersRef.current[dish.id] = window.setTimeout(() => {
+      setBurstMap((prev) => {
+        if (prev[dish.id]?.key !== key) return prev;
+        const copy = { ...prev };
+        delete copy[dish.id];
+        return copy;
+      });
+    }, 950);
+  };
+
   const handleAdd = async (dish: MenuDish) => {
-    // Instant toast feedback for safe dishes; unsafe dishes always wait for real server block!
-    if (dish.safeForUser) showToast(`Adding ${dish.name}...`);
+    // Instant pop-burst & sound feedback for safe dishes; unsafe dishes always wait for real server block!
+    if (dish.safeForUser) {
+      triggerAddBurst(dish);
+      playSound("add");
+    }
     try {
       const cart = await api.addToCart(dish.id, 1, false);
       onCartChanged(cart);
       const line = pickVariedLine("explore_add", ADD_LINES.map((fn) => fn(dish.name)));
       showToast(line);
-      setBurstDishId(dish.id);
-      setTimeout(() => setBurstDishId((cur) => (cur === dish.id ? null : cur)), 900);
-      triggerGenieReaction(line, "delicious");
+      triggerGenieReaction(line, "delicious", undefined, true);
     } catch (e) {
       const msg = e instanceof Error ? e.message : "Could not add dish";
       if (/different restaurant|replaceCart/i.test(msg)) {
@@ -347,13 +651,15 @@ export const ExplorePage: React.FC<{
         if (ok) {
           const cart = await api.addToCart(dish.id, 1, true);
           onCartChanged(cart);
+          triggerAddBurst(dish);
+          playSound("add");
           const sw = pickVariedLine("explore_switch", [
             `Fresh start! Switched bag & added ${dish.name}!`,
             `New kitchen, new feast — ${dish.name} is in!`,
             `Bag swapped cleanly! ${dish.name} added!`,
           ]);
           showToast(sw);
-          triggerGenieReaction(sw, "cooking");
+          triggerGenieReaction(sw, "cooking", undefined, true);
         }
       } else {
         const blk = pickVariedLine("explore_block", BLOCK_LINES.map((fn) => fn(dish.name)));
@@ -365,26 +671,72 @@ export const ExplorePage: React.FC<{
 
   if (selectedRest) {
     const visible = safeOnly ? menuDishes.filter((d) => d.safeForUser) : menuDishes;
+    const blockedCount = menuDishes.filter((d) => !d.safeForUser).length;
     return (
       <div className="flex-1 overflow-y-auto px-4 py-6 md:px-8">
         <div className="mx-auto max-w-4xl space-y-5">
-          <div className="flex items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center justify-between gap-3">
             <button
-              onClick={() => setSelectedRest(null)}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-stone-200 bg-white px-3 py-1.5 text-xs font-semibold text-stone-700 hover:bg-stone-50"
+              onClick={() => {
+                playSound("select");
+                setSelectedRest(null);
+              }}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-stone-200 bg-white px-3 py-1.5 text-xs font-semibold text-stone-700 transition hover:bg-stone-50 active:scale-95"
             >
               <ArrowLeft className="h-3.5 w-3.5" />
               All restaurants
             </button>
-            <label className="inline-flex cursor-pointer items-center gap-2 rounded-full border border-stone-200 bg-white px-3 py-1.5 text-xs font-semibold text-stone-700">
-              <input
-                type="checkbox"
-                checked={safeOnly}
-                onChange={(e) => setSafeOnly(e.target.checked)}
-                className="accent-emerald-600"
-              />
-              Hide blocked items
-            </label>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={safeOnly}
+              onClick={() => {
+                const next = !safeOnly;
+                setSafeOnly(next);
+                playSound(next ? "toggle_on" : "toggle_off");
+                triggerGenieReaction(
+                  next
+                    ? blockedCount > 0
+                      ? `Poof! Hid ${blockedCount} unsafe dish${blockedCount === 1 ? "" : "es"} — only safe eats left!`
+                      : "All dishes here are already safe for you!"
+                    : "Showing the full menu including blocked items.",
+                  next ? "shield" : "greeting",
+                  undefined,
+                  true
+                );
+              }}
+              className={`group inline-flex items-center gap-2.5 rounded-full border px-3 py-1.5 text-xs font-bold shadow-sm transition-all active:scale-95 ${
+                safeOnly
+                  ? "border-emerald-500 bg-emerald-600 text-white shadow-emerald-600/25"
+                  : "border-stone-200 bg-white text-stone-700 hover:border-emerald-400"
+              }`}
+            >
+              <span
+                className={`relative flex h-5 w-9 items-center rounded-full p-0.5 transition-colors duration-300 ${
+                  safeOnly ? "bg-emerald-900/40" : "bg-stone-200"
+                }`}
+              >
+                <span
+                  className={`flex h-4 w-4 items-center justify-center rounded-full bg-white text-[9px] shadow transition-transform duration-300 ${
+                    safeOnly ? "translate-x-4 text-emerald-600" : "translate-x-0 text-stone-500"
+                  }`}
+                >
+                  {safeOnly ? <EyeOff className="h-2.5 w-2.5" /> : <Eye className="h-2.5 w-2.5" />}
+                </span>
+              </span>
+              <span>
+                {safeOnly ? "Hiding blocked" : "Hide blocked items"}
+                {blockedCount > 0 && (
+                  <span
+                    className={`ml-1.5 rounded-full px-1.5 py-0.5 text-[10px] font-extrabold ${
+                      safeOnly ? "bg-white/20 text-white" : "bg-red-100 text-red-700"
+                    }`}
+                  >
+                    {blockedCount}
+                  </span>
+                )}
+              </span>
+            </button>
           </div>
 
           <div className="overflow-hidden rounded-2xl border border-stone-200/80 bg-white shadow-sm">
@@ -424,19 +776,6 @@ export const ExplorePage: React.FC<{
             </div>
           </div>
 
-          {toast && (
-            <div
-              className={`flex items-center gap-3 rounded-2xl border px-4 py-2 text-xs font-semibold shadow-sm ${
-                toast.kind === "err"
-                  ? "border-red-200 bg-red-50 text-red-700"
-                  : "border-emerald-200 bg-emerald-50 text-emerald-800"
-              }`}
-            >
-              <GenieMascot mood={toast.kind === "err" ? "alarm" : "delicious"} size={38} />
-              <span>{toast.msg}</span>
-            </div>
-          )}
-
           {menuLoading ? (
             <div className="py-12 text-center text-sm text-stone-400">Loading menu & running safety checks...</div>
           ) : (
@@ -446,7 +785,7 @@ export const ExplorePage: React.FC<{
                 return (
                 <div
                   key={d.id}
-                  className={`dish-magic-card group/dish relative flex flex-col justify-between overflow-hidden rounded-2xl border p-3.5 transition-all duration-200 ${
+                  className={`dish-magic-card group/dish relative flex flex-col justify-between rounded-2xl border p-3.5 transition-all duration-200 ${
                     d.safeForUser
                       ? variant.kind === "special"
                         ? "border-amber-300/80 bg-white hover:-translate-y-0.5 hover:border-amber-400 hover:shadow-lg hover:shadow-amber-500/10"
@@ -454,8 +793,12 @@ export const ExplorePage: React.FC<{
                       : "border-red-200/70 bg-red-50/40"
                   }`}
                 >
-                  {/* Special sheen sweep across dish card on hover */}
-                  {d.safeForUser && <span className="dish-sheen pointer-events-none" />}
+                  {/* Special sheen sweep clipped inside its own rounded layer so floating bursts are NEVER clipped! */}
+                  {d.safeForUser && (
+                    <div className="pointer-events-none absolute inset-0 overflow-hidden rounded-2xl">
+                      <span className="dish-sheen" />
+                    </div>
+                  )}
                   <div className="relative z-10 flex items-start gap-3">
                     <div className={`relative h-20 w-20 shrink-0 overflow-hidden rounded-xl ${variant.frameClass}`}>
                       <FoodImage
@@ -524,20 +867,26 @@ export const ExplorePage: React.FC<{
                       )}
                       {d.safeForUser ? (
                         <span className="inline-flex items-center gap-0.5 text-emerald-700 font-semibold">
-                          <ShieldCheck className="h-3 w-3" /> Safe
+                          <ShieldCheck className="h-3 w-3" /> Safe for you
                         </span>
                       ) : (
-                        <span className="inline-flex items-center gap-0.5 text-red-700 font-semibold">
-                          <Lock className="h-3 w-3" /> {d.blockedReasons[0]?.code ?? "Blocked"}
+                        <span
+                          title={d.blockedReasons.map((r) => r.message).join(" • ")}
+                          className="inline-flex items-center gap-1 rounded-full bg-red-100 px-2 py-0.5 text-[10.5px] font-bold text-red-700"
+                        >
+                          <Lock className="h-2.5 w-2.5 shrink-0" /> {formatFriendlyBlockReason(d)}
                         </span>
                       )}
                     </div>
 
                     <div className="relative shrink-0">
-                      {burstDishId === d.id && (
-                        <div className="animate-add-burst pointer-events-none absolute -top-3 left-1/2 z-20 flex items-center gap-1 whitespace-nowrap rounded-full border border-orange-300 bg-white px-2 py-0.5 text-[10px] font-extrabold text-orange-700 shadow-lg">
-                          <GenieMascot mood="delicious" size={22} />
-                          +1 Yum!
+                      {burstMap[d.id] && (
+                        <div
+                          key={burstMap[d.id].key}
+                          className={`animate-add-burst pointer-events-none absolute -top-4 left-1/2 z-40 flex items-center gap-1 whitespace-nowrap rounded-full border px-2.5 py-0.5 text-[10px] font-extrabold shadow-lg ${burstMap[d.id].badgeClass}`}
+                        >
+                          <GenieMascot mood={burstMap[d.id].mood} size={22} />
+                          {burstMap[d.id].label}
                         </div>
                       )}
                       <button
@@ -545,11 +894,20 @@ export const ExplorePage: React.FC<{
                         className={`inline-flex items-center gap-1 rounded-xl px-3 py-1.5 text-xs font-bold transition active:scale-95 ${
                           d.safeForUser
                             ? "bg-orange-600 text-white hover:bg-orange-700"
-                            : "border border-red-200 bg-white text-red-700 hover:bg-red-50"
+                            : "border border-red-300 bg-white text-red-700 hover:bg-red-50"
                         }`}
                       >
-                        <Plus className="h-3.5 w-3.5" />
-                        {d.safeForUser ? "Add" : "Test Block"}
+                        {d.safeForUser ? (
+                          <>
+                            <Plus className="h-3.5 w-3.5" />
+                            Add
+                          </>
+                        ) : (
+                          <>
+                            <ShieldAlert className="h-3.5 w-3.5" />
+                            Why blocked?
+                          </>
+                        )}
                       </button>
                     </div>
                   </div>
@@ -563,11 +921,28 @@ export const ExplorePage: React.FC<{
     );
   }
 
+  const activeTheme = resolveExploreTheme(cuisine, query, spicyOnly, under300);
+  const cityHeroImg = CITY_IMAGE_MAP[user.city];
+
   return (
-    <div className="flex-1 overflow-y-auto px-4 py-6 md:px-8">
+    <div
+      data-explore-theme={activeTheme.id}
+      className="explore-themed-canvas flex-1 overflow-y-auto px-4 py-6 md:px-8"
+    >
       <div className="mx-auto max-w-5xl space-y-5">
-        <div className="flex flex-wrap items-center justify-between gap-4">
-          <div className="flex items-center gap-3.5">
+        <div className="relative z-30 flex flex-wrap items-center justify-between gap-4 rounded-3xl border border-stone-200/70 bg-stone-900 p-5 shadow-md">
+          {cityHeroImg && (
+            <div className="pointer-events-none absolute inset-0 overflow-hidden rounded-3xl">
+              <img
+                src={cityHeroImg}
+                alt={user.city}
+                aria-hidden="true"
+                className="h-full w-full object-cover opacity-80 transition-transform duration-700"
+              />
+              <div className="explore-city-scrim absolute inset-0" />
+            </div>
+          )}
+          <div className="relative z-10 flex items-center gap-3.5">
             <GenieMascot
               mood={
                 query.trim()
@@ -580,22 +955,33 @@ export const ExplorePage: React.FC<{
                         ? "delicious"
                         : "greeting"
               }
-              size={56}
+              size={58}
               showBadge
             />
             <div>
-              <h1 className="text-2xl font-extrabold tracking-tight text-stone-900">
-                Explore {user.city}
-              </h1>
-              <p className="text-sm text-stone-500">
-                Filtered live for your <strong className="uppercase">{user.diet}</strong> profile
-                {user.allergens.length ? ` • No ${user.allergens.join(", ")}` : ""}
+              <div className="flex flex-wrap items-center gap-2">
+                <h1 className="text-2xl font-extrabold tracking-tight text-white drop-shadow-[0_2px_6px_rgba(0,0,0,0.6)]">
+                  Explore {user.city}
+                </h1>
+                {activeTheme.badge && (
+                  <span
+                    className={`animate-group-pop rounded-full px-2.5 py-0.5 text-[10.5px] font-extrabold shadow-md ${activeTheme.badgeClass}`}
+                  >
+                    {activeTheme.badge}
+                  </span>
+                )}
+              </div>
+              <p
+                key={`${user.city}_${heroTagIdx}`}
+                className="animate-group-slide mt-0.5 text-sm font-semibold text-white/95 drop-shadow-[0_1px_4px_rgba(0,0,0,0.7)]"
+              >
+                {heroTaglines[heroTagIdx % heroTaglines.length]}
               </p>
             </div>
           </div>
 
-          {/* Custom Interactive Sort Dropdown */}
-          <div ref={sortRef} className="relative">
+          {/* Custom Interactive Sort Dropdown (z-50 outside overflow-hidden!) */}
+          <div ref={sortRef} className="relative z-50">
             {(() => {
               const activeSort = SORT_OPTIONS.find((s) => s.id === sortBy) ?? SORT_OPTIONS[0];
               const ActiveIcon = activeSort.icon;
@@ -617,7 +1003,7 @@ export const ExplorePage: React.FC<{
                   </button>
 
                   {sortOpen && (
-                    <div className="animate-group-pop absolute right-0 z-30 mt-2 w-56 overflow-hidden rounded-2xl border border-stone-200 bg-white p-1.5 shadow-xl shadow-stone-900/15">
+                    <div className="animate-group-pop absolute right-0 z-50 mt-2 w-56 overflow-hidden rounded-2xl border border-stone-200 bg-white p-1.5 shadow-2xl shadow-stone-900/25">
                       {SORT_OPTIONS.map((opt) => {
                         const OptIcon = opt.icon;
                         const selected = opt.id === sortBy;
@@ -661,50 +1047,165 @@ export const ExplorePage: React.FC<{
           </div>
         </div>
 
-        {/* Search & Quick Filter Bar */}
+        {/* Interactive Search & Animated Quick Filter Bar */}
         <div className="flex flex-wrap items-center gap-2.5">
-          <div className="relative flex-1 min-w-[220px]">
-            <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-stone-400" />
+          <div className="explore-search-shell group/srch relative flex-1 min-w-[220px] rounded-2xl border border-stone-200 bg-white transition-all duration-200">
+            <Search
+              className={`pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 transition-all duration-200 ${
+                query.trim()
+                  ? "scale-110 text-orange-500"
+                  : "text-stone-400 group-focus-within/srch:scale-110 group-focus-within/srch:text-orange-500"
+              }`}
+            />
             <input
               value={query}
               onChange={(e) => setQuery(e.target.value)}
-              placeholder="Search dishes, kitchens, or areas..."
-              className="w-full rounded-xl border border-stone-200 bg-white py-2.5 pl-9 pr-3 text-sm outline-none transition focus:border-orange-500"
+              placeholder={searchPlaceholders[searchPlaceholderIdx]}
+              className="w-full rounded-2xl bg-transparent py-2.5 pl-10 pr-9 text-sm font-medium outline-none"
             />
+            {query && (
+              <button
+                type="button"
+                onClick={() => {
+                  setQuery("");
+                  playSound("remove");
+                }}
+                aria-label="Clear search"
+                className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded-full bg-stone-100 p-1 text-stone-500 transition hover:bg-orange-100 hover:text-orange-700"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            )}
           </div>
-          <button
-            onClick={() => setUnder300(!under300)}
-            className={`rounded-xl border px-3.5 py-2.5 text-xs font-bold transition ${
-              under300 ? "border-stone-900 bg-stone-900 text-white" : "border-stone-200 bg-white text-stone-700 hover:bg-stone-50"
-            }`}
-          >
-            Under ₹300
-          </button>
-          <button
-            onClick={() => setSpicyOnly(!spicyOnly)}
-            className={`inline-flex items-center gap-1 rounded-xl border px-3.5 py-2.5 text-xs font-bold transition ${
-              spicyOnly ? "border-orange-600 bg-orange-600 text-white" : "border-stone-200 bg-white text-stone-700 hover:bg-stone-50"
-            }`}
-          >
-            <Flame className="h-3.5 w-3.5" /> Spicy
-          </button>
-        </div>
 
-        {/* Cuisine Chips */}
-        <div className="flex gap-1.5 overflow-x-auto pb-1">
-          {CUISINES.map((c) => (
+          <button
+            type="button"
+            onClick={() => {
+              const next = !under300;
+              setUnder300(next);
+              if (next) {
+                setCoinBurstKey((k) => k + 1);
+                playBudgetTierSound("low");
+                triggerGenieReaction("Smart saver mode! Only under ₹300 deals.", "money", undefined, true);
+              } else {
+                playSound("toggle_off");
+              }
+            }}
+            className={`relative overflow-hidden rounded-2xl border px-4 py-2.5 text-xs font-extrabold transition-all active:scale-95 ${
+              under300
+                ? "border-amber-400 bg-gradient-to-r from-amber-500 to-orange-500 text-white shadow-md shadow-amber-500/30"
+                : "border-stone-200 bg-white text-stone-700 hover:border-amber-300 hover:bg-amber-50/60"
+            }`}
+          >
+            {under300 && <span key={coinBurstKey} className="coin-shimmer-bar" />}
+            <span className="relative z-10 inline-flex items-center gap-1">
+              <span>💰</span> Under ₹300
+            </span>
+          </button>
+
+          <div className="relative">
+            {spicyOnly && (
+              <>
+                {[
+                  { icon: "🔥", dx: "-18px", delay: "0s", dur: "1.05s" },
+                  { icon: "✨", dx: "-6px", delay: "0.22s", dur: "0.9s" },
+                  { icon: "🔥", dx: "8px", delay: "0.4s", dur: "1.15s" },
+                  { icon: "🌶️", dx: "20px", delay: "0.15s", dur: "1.25s" },
+                  { icon: "🔥", dx: "-12px", delay: "0.6s", dur: "0.95s" },
+                ].map((em, i) => (
+                  <span
+                    key={i}
+                    aria-hidden="true"
+                    className="spicy-ember text-xs"
+                    style={
+                      {
+                        "--dx": em.dx,
+                        "--dur": em.dur,
+                        animationDelay: em.delay,
+                      } as React.CSSProperties
+                    }
+                  >
+                    {em.icon}
+                  </span>
+                ))}
+              </>
+            )}
             <button
-              key={c}
-              onClick={() => setCuisine(c)}
-              className={`shrink-0 rounded-full px-3.5 py-1.5 text-xs font-semibold transition ${
-                cuisine === c
-                  ? "bg-orange-100 text-orange-800"
-                  : "border border-stone-200/80 bg-white text-stone-600 hover:bg-stone-50"
+              type="button"
+              onClick={() => {
+                const next = !spicyOnly;
+                setSpicyOnly(next);
+                if (next) {
+                  playAvatarSound("adventurer_rose");
+                  triggerGenieReaction("Fire mode ON! Bringing the mirchi heat!", "spicy", undefined, true);
+                } else {
+                  playSound("toggle_off");
+                }
+              }}
+              className={`inline-flex items-center gap-1.5 rounded-2xl border px-4 py-2.5 text-xs font-extrabold transition-all active:scale-95 ${
+                spicyOnly
+                  ? "spicy-burn-btn"
+                  : "border-stone-200 bg-white text-stone-700 hover:border-orange-300 hover:bg-orange-50/70"
               }`}
             >
-              {c}
+              <Flame className={`h-3.5 w-3.5 ${spicyOnly ? "animate-bounce text-yellow-200" : "text-orange-500"}`} />
+              Spicy
             </button>
-          ))}
+          </div>
+        </div>
+
+        {/* Interactive Theme-Animated Cuisine Chips (Banana Leaves, Steam, Wok, Waves...) */}
+        <div className="flex gap-2 overflow-x-auto pb-2.5 pt-11 -mt-9">
+          {CUISINES.map((c) => {
+            const theme = CUISINE_THEMES[c] ?? CUISINE_THEMES.All;
+            const active = cuisine === c;
+            const bursting = cuisineBurst?.id === c;
+            return (
+              <div key={c} className="relative shrink-0">
+                {bursting &&
+                  theme.particles.map((p, idx) => {
+                    const spread = [-40, -18, 0, 20, 40][idx] ?? 0;
+                    const lift = [-22, -32, -36, -30, -20][idx] ?? -28;
+                    return (
+                      <span
+                        key={`${cuisineBurst.key}_${idx}`}
+                        aria-hidden="true"
+                        className="cuisine-burst-particle text-sm"
+                        style={
+                          {
+                            "--bx": `${spread}px`,
+                            "--by": `${lift}px`,
+                            "--r0": `${-18 + idx * 9}deg`,
+                            "--r1": `${12 - idx * 6}deg`,
+                            "--r2": `${26 - idx * 12}deg`,
+                            animationDelay: `${idx * 45}ms`,
+                          } as React.CSSProperties
+                        }
+                      >
+                        {p}
+                      </span>
+                    );
+                  })}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setCuisine(c);
+                    setCuisineBurst({ id: c, key: Date.now() });
+                    playSound("select");
+                    triggerGenieReaction(theme.tagline, theme.mood, undefined, true);
+                  }}
+                  className={`relative inline-flex items-center gap-1.5 rounded-full border px-3.5 py-1.5 text-xs font-bold transition-all active:scale-95 ${
+                    active
+                      ? theme.activeClass
+                      : "border-stone-200/80 bg-white text-stone-700 hover:-translate-y-0.5 hover:border-orange-300 hover:bg-orange-50/50"
+                  }`}
+                >
+                  <span className={active && theme.iconClass ? theme.iconClass : ""}>{theme.icon}</span>
+                  <span>{c}</span>
+                </button>
+              </div>
+            );
+          })}
         </div>
 
         {/* Restaurant Grid */}

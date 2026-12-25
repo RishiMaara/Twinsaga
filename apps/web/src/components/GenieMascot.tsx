@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from "react";
+import { playSound, type SoundKind } from "../lib/sounds";
 
 /**
  * 18 expressive cartoon facial expressions for Twiggy Genie (Bitmoji-style mascot!).
@@ -478,8 +479,29 @@ export function pickVariedLine(key: string, options: string[]): string {
   return picked;
 }
 
-export function triggerGenieReaction(message: string, mood: GenieMood = "celebrate"): void {
+export function triggerGenieReaction(
+  message: string,
+  mood: GenieMood = "celebrate",
+  soundOverride?: SoundKind,
+  silent = false
+): void {
   if (typeof window === "undefined") return;
+  if (!silent) {
+    const sfx: SoundKind =
+      soundOverride ??
+      (mood === "alarm"
+        ? "block"
+        : mood === "sad"
+          ? "remove"
+          : mood === "delicious"
+            ? "add"
+            : mood === "celebrate"
+              ? "save"
+              : mood === "question"
+                ? "genie_question"
+                : "select");
+    playSound(sfx);
+  }
   reactSeq += 1;
   window.dispatchEvent(
     new CustomEvent<GenieReactionPayload>(GENIE_REACT_EVENT, {

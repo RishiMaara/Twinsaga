@@ -165,6 +165,43 @@ export const api = {
       method: "POST",
       body: JSON.stringify({ reason }),
     }),
+  getScheduledOrders: () =>
+    apiFetch<{
+      scheduled: Array<{
+        id: string;
+        restaurantId: string;
+        restaurantName: string;
+        items: Array<{ dishId: string; name: string; quantity: number; unitPriceInr: number; lineTotalInr: number }>;
+        totalInr: number;
+        addressText: string;
+        scheduledFor: string;
+        note: string | null;
+        status: string;
+        createdAt: string;
+      }>;
+    }>("/api/orders/scheduled"),
+  scheduleOrder: (payload: { scheduledFor: string; note?: string; clearCart?: boolean }) =>
+    apiFetch<{
+      scheduled: {
+        id: string;
+        restaurantId: string;
+        restaurantName: string;
+        items: Array<{ dishId: string; name: string; quantity: number; unitPriceInr: number; lineTotalInr: number }>;
+        totalInr: number;
+        addressText: string;
+        scheduledFor: string;
+        note: string | null;
+        status: string;
+        createdAt: string;
+      };
+    }>("/api/orders/schedule", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  cancelScheduledOrder: (id: string) =>
+    apiFetch<{ cancelled: boolean; id: string }>(`/api/orders/scheduled/${encodeURIComponent(id)}`, {
+      method: "DELETE",
+    }),
   advanceOrder: (id: string) =>
     apiFetch<{ advanced: boolean; order: OrderSummary }>(`/api/orders/${encodeURIComponent(id)}/advance`, {
       method: "POST",
@@ -425,7 +462,7 @@ export const api = {
     apiFetch<{
       messages: Array<{
         id: string;
-        senderRole: "USER" | "GENIE";
+        senderRole: "USER" | "GENIE" | "GENIE_AVATAR";
         senderName: string;
         avatarId?: string | null;
         mood?: string | null;
@@ -457,6 +494,24 @@ export const api = {
         createdAt: string;
       } | null;
     }>(`/api/group-orders/${encodeURIComponent(code)}/chat`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  announceGroupAvatar: (
+    code: string,
+    payload: { participantName: string; avatarId: string; avatarLabel?: string }
+  ) =>
+    apiFetch<{
+      event: {
+        id: string;
+        senderRole: "GENIE_AVATAR";
+        senderName: string;
+        avatarId?: string | null;
+        mood?: string | null;
+        body: string;
+        createdAt: string;
+      };
+    }>(`/api/group-orders/${encodeURIComponent(code)}/avatar-event`, {
       method: "POST",
       body: JSON.stringify(payload),
     }),

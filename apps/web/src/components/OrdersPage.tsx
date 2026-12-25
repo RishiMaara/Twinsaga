@@ -1,5 +1,5 @@
-import React, { useState } from "react";
-import { History, LifeBuoy, RotateCcw } from "lucide-react";
+import React, { useEffect, useState } from "react";
+import { CalendarClock, History, LifeBuoy, RotateCcw, Trash2 } from "lucide-react";
 import { api } from "../api";
 import type { CartState, OrderSummary } from "../types";
 import { OrderTrackerCard } from "./OrderTrackerCard";
@@ -13,15 +13,37 @@ export const OrdersPage: React.FC<{
   onReordered: (cart: CartState) => void;
 }> = ({ orders, onRefresh, onReordered }) => {
   const [busyId, setBusyId] = useState<string | null>(null);
-  const [note, setNote] = useState<string | null>(null);
   const [issueOrder, setIssueOrder] = useState<OrderSummary | null>(null);
+  const [scheduled, setScheduled] = useState<Awaited<ReturnType<typeof api.getScheduledOrders>>["scheduled"]>([]);
+
+  const loadScheduled = async () => {
+    try {
+      const res = await api.getScheduledOrders();
+      setScheduled(res.scheduled);
+    } catch {
+      // ignore fetch error
+    }
+  };
+
+  useEffect(() => {
+    void loadScheduled();
+  }, []);
+
+  const handleCancelScheduled = async (id: string) => {
+    try {
+      await api.cancelScheduledOrder(id);
+      setScheduled((prev) => prev.filter((s) => s.id !== id));
+      triggerGenieReaction("Scheduled order cancelled cleanly.", "sad");
+    } catch (e) {
+      triggerGenieReaction(e instanceof Error ? e.message : "Could not cancel schedule.", "alarm");
+    }
+  };
 
   const active = orders.filter((o) => o.status !== "DELIVERED" && o.status !== "CANCELLED");
   const past = orders.filter((o) => o.status === "DELIVERED" || o.status === "CANCELLED");
 
   const handleReorder = async (orderId: string) => {
     setBusyId(orderId);
-    setNote(null);
     try {
       const res = await api.reorder(orderId);
       onReordered(res.cart);
@@ -29,11 +51,9 @@ export const OrdersPage: React.FC<{
         res.skipped.length > 0
           ? `Added ${res.added} safe item(s). Skipped ${res.skipped.length} item(s) blocked by your current safety profile.`
           : `Added ${res.added} item(s) straight to your cart!`;
-      setNote(msg);
       triggerGenieReaction(msg, res.skipped.length > 0 ? "shield" : "delicious");
     } catch (e) {
       const msg = e instanceof Error ? e.message : "Could not reorder.";
-      setNote(msg);
       triggerGenieReaction(msg, "alarm");
     } finally {
       setBusyId(null);
@@ -57,11 +77,59 @@ export const OrdersPage: React.FC<{
           </div>
         </div>
 
-        {note && (
-          <div className="flex items-center gap-3 rounded-2xl border border-emerald-200 bg-emerald-50 px-4 py-2.5 text-xs font-semibold text-emerald-800 shadow-sm">
-            <GenieMascot mood={/skipped|blocked/i.test(note) ? "shield" : "delicious"} size={40} />
-            <span>{note}</span>
-          </div>
+        {scheduled.length > 0 && (
+          <section className="space-y-2.5">
+            <h2 className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-orange-600">
+              <CalendarClock className="h-3.5 w-3.5" />
+              Scheduled Orders ({scheduled.length})
+            </h2>
+            <div className="grid gap-3 sm:grid-cols-2">
+              {scheduled.map((s) => {
+                const when = new Date(s.scheduledFor);
+                const label = Number.isNaN(when.getTime())
+                  ? s.scheduledFor
+                  : when.toLocaleString(undefined, { weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+                return (
+                  <div
+                    key={s.id}
+                    className="scheduled-order-card order-card-enter flex flex-col justify-between rounded-2xl border p-4 shadow-sm"
+                  >
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        <GenieMascot mood="cooking" size={40} />
+                        <div className="min-w-0">
+                          <div className="truncate text-sm font-extrabold text-stone-900">{s.restaurantName}</div>
+                          <div className="text-[11px] font-bold text-orange-700">⏰ {label}</div>
+                        </div>
+                      </div>
+                      <span className="shrink-0 rounded-full bg-orange-100 px-2 py-0.5 text-[10px] font-extrabold text-orange-800">
+                        SCHEDULED
+                      </span>
+                    </div>
+                    <div className="mt-2.5 flex flex-wrap gap-1.5">
+                      {s.items.map((it, i) => (
+                        <span key={`${it.dishId}_${i}`} className="rounded-lg border border-orange-200/60 bg-white px-2 py-0.5 text-[10.5px] font-semibold text-stone-700">
+                          {it.name} ×{it.quantity}
+                        </span>
+                      ))}
+                    </div>
+                    {s.note && <div className="mt-2 text-[11px] italic text-stone-500">“{s.note}”</div>}
+                    <div className="mt-3 flex items-center justify-between border-t border-orange-100 pt-2.5">
+                      <span className="text-sm font-extrabold text-stone-900">₹{s.totalInr}</span>
+                      <button
+                        type="button"
+                        onClick={() => void handleCancelScheduled(s.id)}
+                        className="inline-flex items-center gap-1 rounded-xl border border-red-200 bg-white px-2.5 py-1 text-[11px] font-bold text-red-700 transition hover:bg-red-50 active:scale-95"
+                      >
+                        <Trash2 className="h-3 w-3" />
+                        Cancel
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </section>
         )}
 
         {active.length > 0 && (

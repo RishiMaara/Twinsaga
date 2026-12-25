@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from "react";
 import { ArrowLeft, ArrowRight, ChevronDown, Code2, HelpCircle, Volume2, VolumeX } from "lucide-react";
+import { playSound } from "../lib/sounds";
 import { GenieMascot, type GenieMood } from "./GenieMascot";
 
 interface Step {
@@ -235,8 +236,10 @@ export const GenieWalkthrough: React.FC = () => {
     if (speaking) {
       window.speechSynthesis.cancel();
       setSpeaking(false);
+      playSound("toggle_off");
       return;
     }
+    playSound("toggle_on");
     const u = new SpeechSynthesisUtterance(`${step.title}. ${step.line}`);
     u.onend = () => setSpeaking(false);
     u.onerror = () => setSpeaking(false);
@@ -264,7 +267,10 @@ export const GenieWalkthrough: React.FC = () => {
             <button
               key={s.id}
               type="button"
-              onClick={() => setIdx(i)}
+              onClick={() => {
+                setIdx(i);
+                playSound(i === STEPS.length - 1 ? "order" : "select");
+              }}
               title={s.title}
               className={`h-2 rounded-full transition-all ${
                 i === idx ? "w-6 bg-orange-500" : i < idx ? "w-2 bg-emerald-500" : "w-2 bg-stone-300"
@@ -300,7 +306,12 @@ export const GenieWalkthrough: React.FC = () => {
           </button>
           <button
             type="button"
-            onClick={() => setShowFaq((v) => !v)}
+            onClick={() =>
+              setShowFaq((v) => {
+                playSound(!v ? "genie_question" : "toggle_off");
+                return !v;
+              })
+            }
             className={`inline-flex h-9 items-center gap-1 rounded-xl border px-3 text-xs font-bold transition ${
               showFaq
                 ? "border-orange-400 bg-orange-50 text-orange-800"
@@ -312,7 +323,12 @@ export const GenieWalkthrough: React.FC = () => {
           </button>
           <button
             type="button"
-            onClick={() => setShowTech((v) => !v)}
+            onClick={() =>
+              setShowTech((v) => {
+                playSound(!v ? "toggle_on" : "toggle_off");
+                return !v;
+              })
+            }
             className={`inline-flex h-9 items-center gap-1 rounded-xl border px-3 text-xs font-bold transition ${
               showTech
                 ? "border-stone-900 bg-stone-900 text-white"
@@ -337,7 +353,11 @@ export const GenieWalkthrough: React.FC = () => {
               >
                 <button
                   type="button"
-                  onClick={() => setOpenFaq(expanded ? null : fi)}
+                  onClick={() => {
+                    const next = expanded ? null : fi;
+                    setOpenFaq(next);
+                    playSound(next !== null ? "genie_reply" : "toggle_off");
+                  }}
                   className="flex w-full items-center justify-between gap-2 px-4 py-2.5 text-left text-xs font-bold text-stone-800 hover:bg-stone-100/70"
                 >
                   <span>{item.q}</span>
@@ -377,7 +397,10 @@ export const GenieWalkthrough: React.FC = () => {
       <div className="mt-4 flex items-center justify-between border-t border-stone-100 pt-3">
         <button
           type="button"
-          onClick={() => setIdx((i) => Math.max(0, i - 1))}
+          onClick={() => {
+            setIdx((i) => Math.max(0, i - 1));
+            playSound("select");
+          }}
           disabled={idx === 0}
           className="inline-flex items-center gap-1 rounded-xl border border-stone-200 px-3.5 py-1.5 text-xs font-bold text-stone-700 hover:bg-stone-50 disabled:opacity-35"
         >
@@ -386,7 +409,13 @@ export const GenieWalkthrough: React.FC = () => {
         </button>
         <button
           type="button"
-          onClick={() => setIdx((i) => Math.min(STEPS.length - 1, i + 1))}
+          onClick={() => {
+            setIdx((i) => {
+              const next = Math.min(STEPS.length - 1, i + 1);
+              playSound(next === STEPS.length - 1 ? "order" : "add");
+              return next;
+            });
+          }}
           disabled={idx === STEPS.length - 1}
           className="inline-flex items-center gap-1 rounded-xl bg-orange-600 px-4 py-1.5 text-xs font-bold text-white hover:bg-orange-700 disabled:opacity-35"
         >

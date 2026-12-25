@@ -210,6 +210,12 @@ export const OrderTrackerCard: React.FC<{
               const Icon = step.icon;
               const done = idx <= activeIdx;
               const current = idx === activeIdx;
+              const stageMin =
+                idx === 0
+                  ? 0
+                  : idx === 4
+                    ? order.etaMin
+                    : Math.round((order.etaMin * idx) / 5);
               return (
                 <div key={step.key} className="flex flex-col items-center text-center">
                   <div
@@ -229,6 +235,9 @@ export const OrderTrackerCard: React.FC<{
                     }`}
                   >
                     {step.label}
+                  </span>
+                  <span className="mt-0.5 text-[9.5px] font-semibold text-stone-400">
+                    {stageMin === 0 ? "0m" : `${stageMin}m`}
                   </span>
                 </div>
               );
@@ -271,10 +280,11 @@ export const OrderTrackerCard: React.FC<{
             <button
               onClick={handleAdvance}
               disabled={busy}
+              title="Manual demo jump — orders normally follow the exact 5-split ETA clock"
               className="inline-flex items-center gap-1.5 rounded-lg border border-stone-200 bg-white px-2.5 py-1.5 text-xs font-medium text-stone-700 hover:bg-stone-50 disabled:opacity-50"
             >
               <FastForward className="h-3.5 w-3.5 text-orange-500" />
-              Simulate Next Step
+              Demo: Next Step
             </button>
           )}
           {cancellable && !isCancelled && !isDelivered && (

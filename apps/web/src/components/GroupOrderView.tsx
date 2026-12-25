@@ -4,16 +4,35 @@ import { api } from "../api";
 import { FoodImage, getDishImageUrl, getDishVariantInfo, getRestaurantImageUrl } from "../lib/foodImages";
 import { CharacterAvatar, GROUP_AVATARS, resolveAvatar, type GroupAvatarOption } from "../lib/avatars";
 import { GenieMascot, type GenieMood } from "./GenieMascot";
+import { playAvatarSound, playDietSound, playSound } from "../lib/sounds";
 import { RichText } from "./RichText";
 
 interface GroupChatMsg {
   id: string;
-  senderRole: "USER" | "GENIE";
+  senderRole: "USER" | "GENIE" | "GENIE_AVATAR";
   senderName: string;
   avatarId?: string | null;
   mood?: string | null;
   body: string;
   createdAt: string;
+}
+
+function parseAvatarEventBody(body: string): {
+  actorName: string;
+  avatarId: string;
+  avatarLabel: string;
+  selfLine: string;
+  othersLine: string;
+} | null {
+  try {
+    const parsed = JSON.parse(body);
+    if (parsed && typeof parsed.actorName === "string" && typeof parsed.selfLine === "string" && typeof parsed.othersLine === "string") {
+      return parsed;
+    }
+  } catch {
+    // not JSON
+  }
+  return null;
 }
 
 interface GroupItem {
@@ -104,6 +123,50 @@ export const GroupOrderView: React.FC<{
   const [askGenieMode, setAskGenieMode] = useState(true);
   const chatScrollRef = useRef<HTMLDivElement | null>(null);
   const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const pendingAvatarRef = useRef<string | null>(null);
+  const lastAnnouncedKeyRef = useRef<string>("");
+  const announceDebounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const fireAvatarAnnouncement = async (participantName: string, avatarId: string) => {
+    const cleanName = participantName.trim();
+    if (!cleanName || cleanName.toLowerCase() === "guest") {
+      pendingAvatarRef.current = avatarId;
+      return;
+    }
+    const dedupeKey = `${cleanName.toLowerCase()}|${avatarId}`;
+    if (lastAnnouncedKeyRef.current === dedupeKey) return;
+    lastAnnouncedKeyRef.current = dedupeKey;
+    pendingAvatarRef.current = null;
+    const av = GROUP_AVATARS.find((a) => a.id === avatarId);
+    try {
+      const res = await api.announceGroupAvatar(code, {
+        participantName: cleanName,
+        avatarId,
+        avatarLabel: av?.label ?? avatarId,
+      });
+      const ev = res.event as GroupChatMsg;
+      setChatMsgs((prev) => (prev.some((m) => m.id === ev.id) ? prev : [...prev, ev]));
+    } catch {
+      // ignore non-critical announcement errors
+    }
+  };
+
+  // If user chose a Bitmoji FIRST and typed their name AFTER, announce automatically once they stop typing!
+  useEffect(() => {
+    if (!pendingAvatarRef.current) return;
+    const cleanName = name.trim();
+    if (cleanName.length < 2 || cleanName.toLowerCase() === "guest") return;
+    if (announceDebounceRef.current) clearTimeout(announceDebounceRef.current);
+    announceDebounceRef.current = setTimeout(() => {
+      if (pendingAvatarRef.current) {
+        void fireAvatarAnnouncement(cleanName, pendingAvatarRef.current);
+      }
+    }, 650);
+    return () => {
+      if (announceDebounceRef.current) clearTimeout(announceDebounceRef.current);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [name]);
 
   const showLiveToast = (msg: string) => {
     setLiveToast(msg);
@@ -320,6 +383,7 @@ export const GroupOrderView: React.FC<{
     }
     setChatSending(true);
     setChatInput("");
+    playSound("chat_send");
     try {
       const res = await api.sendGroupChat(code, {
         senderName: sender,
@@ -334,6 +398,9 @@ export const GroupOrderView: React.FC<{
         }
         return next;
       });
+      if (res.genieReply) {
+        playSound(res.genieReply.mood === "question" ? "genie_question" : "genie_reply");
+      }
     } catch (e) {
       setError(e instanceof Error ? e.message : "Could not send message");
       setChatInput(text);
@@ -571,7 +638,10 @@ export const GroupOrderView: React.FC<{
                         <button
                           key={opt.id}
                           type="button"
-                          onClick={() => setDiet(opt.id)}
+                          onClick={() => {
+                            setDiet(opt.id);
+                            playDietSound(opt.id);
+                          }}
                           className={`inline-flex items-center gap-1.5 rounded-full border px-3.5 py-1.5 text-xs font-bold transition-all active:scale-95 ${
                             active
                               ? "border-orange-500 bg-orange-600 text-white shadow-sm shadow-orange-500/25"
@@ -600,7 +670,22 @@ export const GroupOrderView: React.FC<{
                           <button
                             key={av.id}
                             type="button"
-                            onClick={() => setSelectedAvatarId(av.id)}
+                            onClick={() => {
+                              setSelectedAvatarId(av.id);
+                              playAvatarSound(av.id);
+                              try {
+                                localStorage.setItem("twiggy_group_avatar_v1", av.id);
+                              } catch {
+                                // ignore
+                              }
+                              const currentName = name.trim();
+                              if (currentName && currentName.toLowerCase() !== "guest") {
+                                void fireAvatarAnnouncement(currentName, av.id);
+                              } else {
+                                pendingAvatarRef.current = av.id;
+                                showLiveToast(`Type your name above so Genie can announce your ${av.label} look!`);
+                              }
+                            }}
                             title={av.label}
                             className={`flex flex-col items-center justify-center gap-1 rounded-xl px-1 py-1.5 transition ${
                               active ? "bg-orange-50 ring-1 ring-orange-200" : "hover:bg-stone-50"
@@ -843,8 +928,39 @@ export const GroupOrderView: React.FC<{
                     </div>
                   </div>
                 ) : (
-                  chatMsgs.map((m) =>
-                    m.senderRole === "GENIE" ? (
+                  chatMsgs.map((m) => {
+                    if (m.senderRole === "GENIE_AVATAR") {
+                      const ev = parseAvatarEventBody(m.body);
+                      if (!ev) return null;
+                      const viewerName = (name.trim() || defaultUserName?.trim() || "").toLowerCase();
+                      const isMe = Boolean(viewerName) && ev.actorName.trim().toLowerCase() === viewerName;
+                      const displayLine = isMe ? ev.selfLine : ev.othersLine;
+                      return (
+                        <div key={m.id} className="animate-group-pop flex items-start gap-2.5">
+                          <GenieMascot mood={(m.mood as GenieMood) || "celebrate"} size={38} />
+                          <div
+                            className={`flex max-w-[85%] items-center gap-2.5 rounded-2xl rounded-tl-sm border px-3.5 py-2 text-xs shadow-sm ${
+                              isMe
+                                ? "border-emerald-300/80 bg-emerald-50/70"
+                                : "border-amber-200/80 bg-amber-50/70"
+                            }`}
+                          >
+                            <CharacterAvatar
+                              avatar={resolveAvatar(ev.actorName, ev.avatarId)}
+                              name={ev.actorName}
+                              sizeClass="h-8 w-8"
+                            />
+                            <div className="min-w-0">
+                              <div className={`mb-0.5 text-[9.5px] font-extrabold uppercase tracking-wider ${isMe ? "text-emerald-700" : "text-orange-600"}`}>
+                                {isMe ? "Genie → You" : `Genie → Group`}
+                              </div>
+                              <RichText content={displayLine} />
+                            </div>
+                          </div>
+                        </div>
+                      );
+                    }
+                    return m.senderRole === "GENIE" ? (
                       <div key={m.id} className="animate-group-slide flex items-start gap-2.5">
                         <GenieMascot mood={(m.mood as GenieMood) || "greeting"} size={38} />
                         <div className="max-w-[82%] rounded-2xl rounded-tl-sm border border-orange-200/80 bg-white px-3.5 py-2.5 text-xs shadow-sm">
@@ -871,8 +987,8 @@ export const GroupOrderView: React.FC<{
                           sizeClass="h-8 w-8 mt-0.5"
                         />
                       </div>
-                    )
-                  )
+                    );
+                  })
                 )}
                 {chatSending && (
                   <div className="flex items-center gap-2.5 text-xs text-stone-500">

@@ -1,16 +1,17 @@
 import React, { useEffect, useState } from "react";
 import { Activity, ArrowRight, Cpu, Database, Lock, RefreshCw, ShieldAlert, ShieldCheck, Wrench } from "lucide-react";
 import { api } from "../api";
+import { playSound, type SoundKind } from "../lib/sounds";
 import { GenieWalkthrough } from "./GenieWalkthrough";
 
 type ArchSnapshot = Awaited<ReturnType<typeof api.getArchitecture>>;
 
-const PIPELINE = [
-  { label: "Client Layer", sub: "Genie UI • Claude • Cursor • Eval", tone: "bg-stone-900 text-white" },
-  { label: "Auth & Rate Guard", sub: "HMAC Token • 240/m Window • X-Request-Id", tone: "bg-orange-50 text-orange-900 border-orange-200" },
-  { label: "MCP /mcp", sub: "Streamable HTTP • 13 Typed Tools", tone: "bg-indigo-50 text-indigo-900 border-indigo-200" },
-  { label: "Policy Engine", sub: "Diet • Allergens • Sanitizer • HV Gate", tone: "bg-emerald-50 text-emerald-900 border-emerald-200" },
-  { label: "Atomic TX & SSE", sub: "SHA-256 Cart Hash • Single-Use CFM • Events", tone: "bg-amber-50 text-amber-900 border-amber-200" },
+const PIPELINE: Array<{ label: string; sub: string; tone: string; sound: SoundKind }> = [
+  { label: "Client Layer", sub: "Genie UI • Claude • Cursor • Eval", tone: "bg-stone-900 text-white border-stone-700", sound: "select" },
+  { label: "Auth & Rate Guard", sub: "HMAC Token • 240/m Window • X-Request-Id", tone: "bg-orange-50 text-orange-900 border-orange-200", sound: "toggle_on" },
+  { label: "MCP /mcp", sub: "Streamable HTTP • 13 Typed Tools", tone: "bg-indigo-50 text-indigo-900 border-indigo-200", sound: "genie_reply" },
+  { label: "Policy Engine", sub: "Diet • Allergens • Sanitizer • HV Gate", tone: "bg-emerald-50 text-emerald-900 border-emerald-200", sound: "block" },
+  { label: "Atomic TX & SSE", sub: "SHA-256 Cart Hash • Single-Use CFM • Events", tone: "bg-amber-50 text-amber-900 border-amber-200", sound: "save" },
 ];
 
 export const ArchitecturePage: React.FC = () => {
@@ -65,8 +66,11 @@ export const ArchitecturePage: React.FC = () => {
             </p>
           </div>
           <button
-            onClick={() => void load()}
-            className="inline-flex items-center gap-1.5 rounded-xl border border-stone-200 bg-white px-3.5 py-2 text-xs font-bold text-stone-700 hover:bg-stone-50"
+            onClick={() => {
+              playSound("toggle_on");
+              void load();
+            }}
+            className="inline-flex items-center gap-1.5 rounded-xl border border-stone-200 bg-white px-3.5 py-2 text-xs font-bold text-stone-700 transition hover:bg-stone-50 active:scale-95"
           >
             <RefreshCw className={`h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`} />
             Refresh
@@ -95,10 +99,15 @@ export const ArchitecturePage: React.FC = () => {
           <div className="flex flex-wrap items-center gap-2">
             {PIPELINE.map((node, i) => (
               <React.Fragment key={node.label}>
-                <div className={`min-w-[155px] flex-1 rounded-xl border px-3.5 py-3 ${node.tone}`}>
+                <button
+                  type="button"
+                  onClick={() => playSound(node.sound)}
+                  title={`Tap to hear ${node.label}`}
+                  className={`min-w-[155px] flex-1 rounded-xl border px-3.5 py-3 text-left transition hover:-translate-y-0.5 hover:shadow-md active:scale-[0.98] ${node.tone}`}
+                >
                   <div className="text-xs font-extrabold">{node.label}</div>
-                  <div className="mt-0.5 text-[10.5px] opacity-80">{node.sub}</div>
-                </div>
+                  <div className="mt-0.5 text-[10.5px] opacity-85">{node.sub}</div>
+                </button>
                 {i < PIPELINE.length - 1 && (
                   <ArrowRight className="hidden h-4 w-4 shrink-0 text-stone-400 xl:block" />
                 )}
@@ -146,8 +155,11 @@ export const ArchitecturePage: React.FC = () => {
               {data.mcpTools.map((t) => (
                 <button
                   key={t.name}
-                  onClick={() => setSelectedTool(t.name)}
-                  className={`rounded-lg px-2.5 py-1.5 font-mono text-[11px] font-semibold transition ${
+                  onClick={() => {
+                    setSelectedTool(t.name);
+                    playSound("select");
+                  }}
+                  className={`rounded-lg px-2.5 py-1.5 font-mono text-[11px] font-semibold transition active:scale-95 ${
                     activeTool.name === t.name
                       ? "bg-stone-900 text-white shadow-sm"
                       : "border border-stone-200 bg-stone-50 text-stone-700 hover:bg-stone-100"

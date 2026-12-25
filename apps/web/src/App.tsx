@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
+  CalendarClock,
   ChevronDown,
   ChevronRight,
   Clock,
@@ -25,6 +26,8 @@ import {
   Trash2,
   User,
   Users,
+  Volume2,
+  VolumeX,
   Wrench,
   X,
 } from "lucide-react";
@@ -48,6 +51,7 @@ import { OrdersPage } from "./components/OrdersPage";
 import { ArchitecturePage } from "./components/ArchitecturePage";
 import { SupportPage, clearSupportCache } from "./components/SupportPage";
 import { FoodImage, getRestaurantImageUrl } from "./lib/foodImages";
+import { isSfxEnabled, playSound, setSfxEnabled } from "./lib/sounds";
 import { CharacterAvatar, getUserAvatarId, onUserAvatarChange, resolveAvatar } from "./lib/avatars";
 import {
   GenieMascot,
@@ -211,6 +215,16 @@ export default function App() {
       return "light";
     }
   });
+  const [sfxOn, setSfxOn] = useState<boolean>(() => isSfxEnabled());
+
+  const toggleSfx = () => {
+    setSfxOn((prev) => {
+      const next = !prev;
+      setSfxEnabled(next);
+      if (next) playSound("toggle_on");
+      return next;
+    });
+  };
   const [userAvatarId, setUserAvatarIdState] = useState<string>("adventurer");
 
   useEffect(() => {
@@ -245,7 +259,8 @@ export default function App() {
               "Daylight mode! Crisp and fresh.",
               "Back to warm cream daylight!",
             ]),
-        next === "dark" ? "shield" : "greeting"
+        next === "dark" ? "shield" : "greeting",
+        next === "dark" ? "toggle_off" : "toggle_on"
       );
       return next;
     });
@@ -256,6 +271,48 @@ export default function App() {
   const voicePrefsRef = useRef<VoicePrefs>(voicePrefs);
   const voices = useBrowserVoices();
   const voicesRef = useRef<SpeechSynthesisVoice[]>(voices);
+  const [showScheduleBox, setShowScheduleBox] = useState(false);
+  const [scheduleWhen, setScheduleWhen] = useState(() => {
+    const d = new Date(Date.now() + 60 * 60 * 1000);
+    return new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
+  });
+  const [scheduleNote, setScheduleNote] = useState("");
+  const [scheduling, setScheduling] = useState(false);
+
+  const handleScheduleCart = async () => {
+    if (scheduling) return;
+    setScheduling(true);
+    try {
+      const iso = new Date(scheduleWhen).toISOString();
+      await api.scheduleOrder({ scheduledFor: iso, note: scheduleNote.trim() || undefined, clearCart: true });
+      const nextCart = await api.getCart();
+      setCart(nextCart);
+      setShowScheduleBox(false);
+      setScheduleNote("");
+      triggerGenieReaction("Scheduled! I'll keep it locked & ready on time!", "celebrate", "order");
+      navigate("orders");
+    } catch (e) {
+      triggerGenieReaction(e instanceof Error ? e.message : "Could not schedule order.", "alarm");
+    } finally {
+      setScheduling(false);
+    }
+  };
+
+  const setQuickSchedule = (mode: "30m" | "1h" | "tonight8" | "tmrw1") => {
+    const now = new Date();
+    const d = new Date(now);
+    if (mode === "30m") d.setMinutes(d.getMinutes() + 30);
+    else if (mode === "1h") d.setHours(d.getHours() + 1);
+    else if (mode === "tonight8") {
+      d.setHours(20, 0, 0, 0);
+      if (d.getTime() <= now.getTime() + 5 * 60_000) d.setDate(d.getDate() + 1);
+    } else {
+      d.setDate(d.getDate() + 1);
+      d.setHours(13, 0, 0, 0);
+    }
+    setScheduleWhen(new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 16));
+  };
+
   const [showGroupModal, setShowGroupModal] = useState(false);
   const [exploreTargetRestId, setExploreTargetRestId] = useState<string | null>(null);
   const [addingDishId, setAddingDishId] = useState<string | null>(null);
@@ -340,6 +397,7 @@ export default function App() {
   const activePlaceholder = chatPlaceholders[placeholderIdx % Math.max(1, chatPlaceholders.length)] ?? "Ask Genie...";
 
   const navigate = (next: PageKey) => {
+    if (next !== page) playSound("select");
     const item = NAV_ITEMS.find((n) => n.key === next);
     if (item) window.history.pushState({}, "", item.path);
     setPage(next);
@@ -387,31 +445,54 @@ export default function App() {
     triggerGenieReaction("Fresh chat ready! What are you craving?", "greeting");
   };
 
+  const [confirmClearChats, setConfirmClearChats] = useState(false);
+
   const deleteOneConversation = async (id: string) => {
+    const prevList = convList;
+    const wasActive = id === convId;
+    const prevMsgs = messages;
+    // Instant optimistic delete (0ms UI response!)
+    setConvList((prev) => prev.filter((c) => c.id !== id));
+    if (wasActive) {
+      setConvId(null);
+      setMessages([]);
+      setPendingCfm({ id: null, requiresHV: false, total: null });
+    }
+    playSound("remove");
+    triggerGenieReaction("Deleted that chat from history.", "sad", undefined, true);
     try {
       await api.deleteConversation(id);
-      setConvList((prev) => prev.filter((c) => c.id !== id));
-      if (id === convId) {
-        setConvId(null);
-        setMessages([]);
-        setPendingCfm({ id: null, requiresHV: false, total: null });
-      }
-      triggerGenieReaction("Deleted that chat from history.", "sad");
     } catch (err) {
+      // Roll back cleanly if server rejects
+      setConvList(prevList);
+      if (wasActive) {
+        setConvId(id);
+        setMessages(prevMsgs);
+      }
       triggerGenieReaction(err instanceof Error ? err.message : "Could not delete chat.", "alarm");
     }
   };
 
   const clearAllConversations = async () => {
-    if (!window.confirm("Delete all recent chat history?")) return;
+    if (!confirmClearChats) {
+      setConfirmClearChats(true);
+      playSound("select");
+      window.setTimeout(() => setConfirmClearChats(false), 3500);
+      return;
+    }
+    setConfirmClearChats(false);
+    const prevList = convList;
+    const count = prevList.length;
+    setConvList([]);
+    setConvId(null);
+    setMessages([]);
+    setPendingCfm({ id: null, requiresHV: false, total: null });
+    playSound("remove");
+    triggerGenieReaction(`Cleared ${count} chat${count === 1 ? "" : "s"}!`, "sad", undefined, true);
     try {
-      const res = await api.clearConversations();
-      setConvList([]);
-      setConvId(null);
-      setMessages([]);
-      setPendingCfm({ id: null, requiresHV: false, total: null });
-      triggerGenieReaction(`Cleared ${res.count} chat${res.count === 1 ? "" : "s"}!`, "sad");
+      await api.clearConversations();
     } catch (err) {
+      setConvList(prevList);
       triggerGenieReaction(err instanceof Error ? err.message : "Could not clear chats.", "alarm");
     }
   };
@@ -543,6 +624,7 @@ export default function App() {
     navigate("chat");
     setSending(true);
     setInput("");
+    playSound("chat_send");
 
     const botId = `a_${Date.now()}`;
     setMessages((prev) => [
@@ -610,6 +692,22 @@ export default function App() {
             requiresHV: d.pendingRequiresHighValue,
             total: d.pendingTotalInr,
           });
+          const replyMood = detectGenieMood({
+            text: d.reply,
+            hasBlocked: d.toolTraces?.some((t) => t.status === "blocked"),
+            hasInjection: d.toolTraces?.some((t) =>
+              t.guardrailBadges?.some((b) => b.includes("Injection"))
+            ),
+            hasOrderPlaced: d.cards?.some((c) => c.type === "order_placed"),
+            hasHighValue: d.cards?.some((c) => Boolean(c.requiresHighValueConfirm)),
+            hasPreview: d.cards?.some((c) => c.type === "order_preview"),
+            hasRestaurants: d.cards?.some((c) => c.type === "restaurant"),
+          });
+          if (replyMood === "question") playSound("genie_question");
+          else if (replyMood === "alarm") playSound("block");
+          else if (replyMood === "celebrate") playSound("order");
+          else if (replyMood === "cooking") playSound("add");
+          else playSound("genie_reply");
           speakText(d.reply);
         } else if (ev === "error") {
           const msg = String((data as { message?: string }).message ?? "Error");
@@ -1011,6 +1109,62 @@ export default function App() {
             >
               Preview & Checkout in Genie →
             </button>
+
+            {/* Schedule Order with Genie */}
+            <button
+              type="button"
+              onClick={() => setShowScheduleBox((v) => !v)}
+              className={`flex w-full items-center justify-center gap-1.5 rounded-xl border py-2 text-xs font-bold transition ${
+                showScheduleBox
+                  ? "border-orange-400 bg-orange-50 text-orange-800"
+                  : "border-stone-200 bg-white text-stone-700 hover:border-orange-300 hover:bg-orange-50/50"
+              }`}
+            >
+              <CalendarClock className="h-3.5 w-3.5 text-orange-500" />
+              {showScheduleBox ? "Hide Scheduler" : "Schedule for Later"}
+            </button>
+
+            {showScheduleBox && (
+              <div className="animate-group-pop space-y-2 rounded-2xl border border-orange-200 bg-orange-50/60 p-3 text-xs">
+                <div className="flex flex-wrap gap-1.5">
+                  {[
+                    { id: "30m", label: "+30 min" },
+                    { id: "1h", label: "+1 hr" },
+                    { id: "tonight8", label: "8:00 PM" },
+                    { id: "tmrw1", label: "Tmrw 1 PM" },
+                  ].map((slot) => (
+                    <button
+                      key={slot.id}
+                      type="button"
+                      onClick={() => setQuickSchedule(slot.id as "30m" | "1h" | "tonight8" | "tmrw1")}
+                      className="rounded-lg border border-orange-200 bg-white px-2 py-1 text-[10px] font-bold text-orange-700 hover:bg-orange-100"
+                    >
+                      {slot.label}
+                    </button>
+                  ))}
+                </div>
+                <input
+                  type="datetime-local"
+                  value={scheduleWhen}
+                  onChange={(e) => setScheduleWhen(e.target.value)}
+                  className="h-8 w-full rounded-lg border border-stone-200 bg-white px-2 text-[11px] font-semibold outline-none focus:border-orange-500"
+                />
+                <input
+                  value={scheduleNote}
+                  onChange={(e) => setScheduleNote(e.target.value)}
+                  placeholder="Optional note (e.g. keep piping hot!)"
+                  className="h-8 w-full rounded-lg border border-stone-200 bg-white px-2.5 text-[11px] outline-none focus:border-orange-500"
+                />
+                <button
+                  type="button"
+                  disabled={scheduling}
+                  onClick={() => void handleScheduleCart()}
+                  className="w-full rounded-xl bg-orange-600 py-2 text-[11px] font-extrabold text-white shadow-sm transition hover:bg-orange-700 disabled:opacity-50"
+                >
+                  {scheduling ? "Scheduling..." : "⏰ Lock Scheduled Order"}
+                </button>
+              </div>
+            )}
           </div>
         )}
       </div>
@@ -1101,11 +1255,16 @@ export default function App() {
                 </span>
                 <div className="flex items-center gap-1.5">
                   <button
+                    type="button"
                     onClick={() => void clearAllConversations()}
                     title="Clear all chat history"
-                    className="rounded px-1 text-[9.5px] font-bold text-stone-400 hover:bg-red-50 hover:text-red-600"
+                    className={`rounded px-1.5 py-0.5 text-[9.5px] font-bold transition ${
+                      confirmClearChats
+                        ? "bg-red-600 text-white shadow-sm"
+                        : "text-stone-400 hover:bg-red-50 hover:text-red-600"
+                    }`}
                   >
-                    Clear
+                    {confirmClearChats ? "Sure?" : "Clear"}
                   </button>
                   <button
                     onClick={() => void startNewChat()}
@@ -1140,7 +1299,7 @@ export default function App() {
                       }}
                       title="Delete chat"
                       aria-label={`Delete ${c.title}`}
-                      className="shrink-0 rounded p-0.5 text-stone-300 opacity-60 transition hover:bg-red-50 hover:text-red-600 group-hover:opacity-100"
+                      className="shrink-0 rounded-md p-1 text-stone-400 opacity-80 transition hover:bg-red-50 hover:text-red-600 group-hover:opacity-100 active:scale-90"
                     >
                       <Trash2 className="h-3 w-3" />
                     </button>
@@ -1151,29 +1310,89 @@ export default function App() {
           )}
         </nav>
 
-        {/* User Footer -> click goes straight to Profile page */}
+        {/* User Footer -> living city + diet animated card, click goes straight to Profile */}
         <div className="border-t border-stone-100 p-3">
-          <div className="flex items-center justify-between gap-2 rounded-xl bg-stone-50 p-2">
-            <button
-              onClick={() => navigate("profile")}
-              className="flex min-w-0 flex-1 items-center gap-2 text-left"
-            >
-              <CharacterAvatar avatar={resolveAvatar(user.name, userAvatarId)} name={user.name} sizeClass="h-9 w-9 shrink-0" />
-              <div className="min-w-0">
-                <div className="truncate text-xs font-bold text-stone-900">{user.name}</div>
-                <div className="truncate text-[10px] text-stone-500">
-                  {user.city} • {user.diet}
-                </div>
+          {(() => {
+            const cityTheme: Record<string, { a: string; b: string; da: string; db: string; icon: string; anim: string }> = {
+              Chennai: { a: "#e0f2fe", b: "#fef3c7", da: "rgba(14, 165, 233, 0.22)", db: "rgba(245, 158, 11, 0.16)", icon: "🌊", anim: "wave-bob" },
+              Bengaluru: { a: "#dcfce7", b: "#fef9c3", da: "rgba(16, 185, 129, 0.2)", db: "rgba(234, 179, 8, 0.12)", icon: "🌿", anim: "leaf-sway" },
+              Mumbai: { a: "#ffedd5", b: "#ffe4e6", da: "rgba(249, 115, 22, 0.22)", db: "rgba(244, 63, 94, 0.16)", icon: "🌅", anim: "wave-bob" },
+              Delhi: { a: "#fef3c7", b: "#ffedd5", da: "rgba(245, 158, 11, 0.2)", db: "rgba(234, 88, 12, 0.14)", icon: "✨", anim: "genie-float" },
+              Hyderabad: { a: "#ede9fe", b: "#fef3c7", da: "rgba(139, 92, 246, 0.22)", db: "rgba(245, 158, 11, 0.14)", icon: "💎", anim: "genie-float" },
+              Pune: { a: "#ccfbf1", b: "#dcfce7", da: "rgba(20, 184, 166, 0.2)", db: "rgba(34, 197, 94, 0.14)", icon: "🍃", anim: "leaf-sway" },
+            };
+            const ct = cityTheme[user.city] ?? cityTheme.Chennai;
+            const dietMeta =
+              user.diet === "jain"
+                ? { label: "Jain", dot: "bg-emerald-600" }
+                : user.diet === "veg"
+                  ? { label: "Veg", dot: "bg-green-500" }
+                  : user.diet === "eggetarian"
+                    ? { label: "Eggetarian", dot: "bg-amber-500" }
+                    : { label: "Non-Veg", dot: "bg-red-500" };
+            return (
+              <div
+                style={
+                  {
+                    "--city-a": ct.a,
+                    "--city-b": ct.b,
+                    "--city-dark-a": ct.da,
+                    "--city-dark-b": ct.db,
+                  } as React.CSSProperties
+                }
+                className="sidebar-profile-card group/prof relative flex items-center justify-between gap-1.5 overflow-hidden rounded-2xl border p-2 shadow-sm transition hover:shadow-md"
+              >
+                {/* Crisp ambient city photo backdrop + gentle coastal wave tucked along the bottom */}
+                {["Bengaluru", "Mumbai", "Delhi", "Hyderabad", "Chennai", "Pune"].includes(user.city) && (
+                  <>
+                    <img
+                      src={`/images/city_${user.city.toLowerCase()}.jpg`}
+                      alt={user.city}
+                      aria-hidden="true"
+                      className="pointer-events-none absolute inset-0 h-full w-full object-cover opacity-35 transition-opacity duration-300 group-hover/prof:opacity-45"
+                    />
+                    <div className="pointer-events-none absolute inset-0 bg-gradient-to-r from-black/65 via-black/45 to-black/30" />
+                  </>
+                )}
+                <svg
+                  viewBox="0 0 220 40"
+                  preserveAspectRatio="none"
+                  aria-hidden="true"
+                  className="sidebar-wave pointer-events-none absolute -bottom-1 left-0 right-0 h-5 w-[115%] opacity-30"
+                >
+                  <path
+                    d="M0 24 Q28 10 56 22 T112 22 T168 22 T224 20 L224 40 L0 40 Z"
+                    fill="currentColor"
+                    className="text-orange-400/50"
+                  />
+                </svg>
+
+                <button
+                  onClick={() => navigate("profile")}
+                  className="relative z-10 flex min-w-0 flex-1 items-center gap-2 text-left"
+                >
+                  <CharacterAvatar avatar={resolveAvatar(user.name, userAvatarId)} name={user.name} sizeClass="h-8 w-8 shrink-0" />
+                  <div className="min-w-0 flex-1">
+                    <div className="truncate text-[12px] font-extrabold leading-tight text-white drop-shadow">
+                      {user.name}
+                    </div>
+                    <div className="mt-0.5 flex items-center gap-1.5 whitespace-nowrap text-[9.5px] font-bold text-white/90 drop-shadow">
+                      <span>{user.city}</span>
+                      <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${dietMeta.dot}`} />
+                      <span>{dietMeta.label}</span>
+                    </div>
+                  </div>
+                </button>
+                <button
+                  onClick={() => void handleLogout()}
+                  title="Sign out"
+                  className="relative z-10 shrink-0 rounded-lg p-1 text-white/80 transition hover:bg-white/20 hover:text-white"
+                >
+                  <LogOut className="h-3.5 w-3.5" />
+                </button>
               </div>
-            </button>
-            <button
-              onClick={() => void handleLogout()}
-              title="Sign out"
-              className="rounded-lg p-1.5 text-stone-400 hover:bg-white hover:text-red-600"
-            >
-              <LogOut className="h-3.5 w-3.5" />
-            </button>
-          </div>
+            );
+          })()}
         </div>
       </aside>
 
@@ -1204,6 +1423,15 @@ export default function App() {
                 <span className="hidden sm:inline">New Chat</span>
               </button>
             )}
+            <button
+              type="button"
+              onClick={toggleSfx}
+              title={sfxOn ? "Mute UI sounds" : "Enable UI sounds"}
+              aria-label={sfxOn ? "Mute UI sounds" : "Enable UI sounds"}
+              className="inline-flex h-8 w-8 items-center justify-center rounded-xl border border-stone-200 bg-white text-stone-600 transition hover:bg-stone-50 hover:text-orange-600"
+            >
+              {sfxOn ? <Volume2 className="h-4 w-4 text-orange-500" /> : <VolumeX className="h-4 w-4 text-stone-400" />}
+            </button>
             <button
               type="button"
               onClick={toggleTheme}
@@ -1237,18 +1465,15 @@ export default function App() {
         {page === "profile" && (
           <ProfilePage
             user={user}
-            onSaved={async (updated) => {
+            onSaved={(updated) => {
               const safetyChanged =
                 updated.city !== user.city ||
                 updated.diet !== user.diet ||
                 [...updated.allergens].sort().join(",") !== [...user.allergens].sort().join(",");
               setUser(updated);
               if (safetyChanged) clearExploreCache();
-              try {
-                await refreshData(updated);
-              } catch {
-                // Keep saved profile visible even if a background refresh hiccups
-              }
+              // Refresh cart/orders/weather in the background so Save & Apply feels instant!
+              void refreshData(updated).catch(() => {});
             }}
           />
         )}
@@ -1362,27 +1587,40 @@ export default function App() {
                     >
                       {msg.role === "assistant" ? (
                         <div className="flex items-start gap-2.5">
-                          <div className="mt-1 hidden w-[74px] shrink-0 justify-center sm:flex">
-                            <GenieMascot
-                              size={62}
-                              showBadge
-                              mood={detectGenieMood({
-                                text: msg.content,
-                                streaming: msg.streaming,
-                                activeTools: msg.activeTools,
-                                hasBlocked: msg.toolTraces?.some((t) => t.status === "blocked"),
-                                hasInjection: msg.toolTraces?.some((t) =>
-                                  t.guardrailBadges?.some((b) => b.includes("Injection"))
-                                ),
-                                hasOrderPlaced: msg.cards?.some((c) => c.type === "order_placed"),
-                                hasHighValue: msg.cards?.some((c) => Boolean(c.requiresHighValueConfirm)),
-                                hasPreview: msg.cards?.some((c) => c.type === "order_preview"),
-                                hasRestaurants: msg.cards?.some((c) => c.type === "restaurant"),
-                                isError: msg.content.startsWith("Error:") || msg.content.startsWith("Oops:"),
-                                isSpeaking: isSpeaking && messages[messages.length - 1]?.id === msg.id,
-                              })}
-                            />
-                          </div>
+                          {(() => {
+                            const msgMood = detectGenieMood({
+                              text: msg.content,
+                              streaming: msg.streaming,
+                              activeTools: msg.activeTools,
+                              hasBlocked: msg.toolTraces?.some((t) => t.status === "blocked"),
+                              hasInjection: msg.toolTraces?.some((t) =>
+                                t.guardrailBadges?.some((b) => b.includes("Injection"))
+                              ),
+                              hasOrderPlaced: msg.cards?.some((c) => c.type === "order_placed"),
+                              hasHighValue: msg.cards?.some((c) => Boolean(c.requiresHighValueConfirm)),
+                              hasPreview: msg.cards?.some((c) => c.type === "order_preview"),
+                              hasRestaurants: msg.cards?.some((c) => c.type === "restaurant"),
+                              isError: msg.content.startsWith("Error:") || msg.content.startsWith("Oops:"),
+                              isSpeaking: isSpeaking && messages[messages.length - 1]?.id === msg.id,
+                            });
+                            return (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  if (msgMood === "question") playSound("genie_question");
+                                  else if (msgMood === "alarm") playSound("block");
+                                  else if (msgMood === "celebrate") playSound("order");
+                                  else if (msgMood === "cooking" || msgMood === "delicious") playSound("add");
+                                  else if (msgMood === "sad") playSound("remove");
+                                  else playSound("genie_reply");
+                                }}
+                                title="Tap Genie for its mood chime!"
+                                className="mt-1 hidden w-[74px] shrink-0 cursor-pointer justify-center transition-transform hover:scale-105 active:scale-95 sm:flex"
+                              >
+                                <GenieMascot size={62} showBadge mood={msgMood} />
+                              </button>
+                            );
+                          })()}
                           <div className="min-w-0 flex-1">
                           <ToolTraceBox traces={msg.toolTraces} />
                           <div className="rounded-2xl rounded-tl-sm border border-stone-200/80 bg-white px-4 py-3 shadow-sm">
