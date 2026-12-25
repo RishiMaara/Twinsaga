@@ -10,7 +10,8 @@ A running, honest engineering diary of real bugs caught during live testing, roo
 
 | # | Date | Area | Issue | Status |
 |---|------|------|-------|--------|
-| 21 | 2026-12-25 | Full 50-File Audit | Group chat only tried 1 random Gemini key & lacked untrusted-chat fence; `TOKEN_PEPPER` lacked prod warning; 1 remaining `window.alert()` | Fixed (local) |
+| 22 | 2026-12-25 | UI / Group / Avatars / Orders | Clipped sidebar bar, repeated `"Looking sharp as ...!"`, flat Orders cards, OS diet `<select>`, Group chat calling Rishikesh `"Guest"`, static avatars & flat composers | Fixed & pushed |
+| 21 | 2026-12-25 | Full 50-File Audit | Group chat only tried 1 random Gemini key & lacked untrusted-chat fence; `TOKEN_PEPPER` lacked prod warning; 1 remaining `window.alert()` | Pushed & live |
 | 20 | 2026-12-25 | UI / Genie Tour | Fake free-text `Ask` input gave canned mismatched reply (`"what the hell"` → `"Never!..."`) | Pushed & live |
 | 19 | 2026-12-25 | UI / Z-Index Layering | Genie Voice Studio popover rendered behind Explore controls after adding `.page-enter` transform | Fixed (local) |
 | 18 | 2026-12-25 | API / UI / Motion | Overflowing pink circle badge on dish hover, fake `29°C & Rainy` Mumbai weather fallback, harsh blinking location pin & flat tab switches | Fixed (local) |
@@ -35,6 +36,27 @@ A running, honest engineering diary of real bugs caught during live testing, roo
 ---
 
 ## Detailed Entries
+
+### #22 — Guest Name Fix, Animated Avatars, Glowing Composers, Tasty Group Menu, Orders Cards & Aligned Sidebar Dot
+- **Found:** 2026-12-25 (09:12 IST) — 6 user screenshots
+- **Symptom:**
+  1. Orange left sidebar pill clipped against the rounded button edge.
+  2. Avatar picks always replied `"Looking sharp as <Label>!"`.
+  3. Orders history cards looked flat & static.
+  4. Group Order diet picker used a native OS `<select>`.
+  5. Group Chat sent messages as `"Guest"` and Genie replied *"Arre Guest"* even when the user's name was `"Rishikesh"`.
+  6. All 10 DiceBear avatars were static; chat composer bars and Group Order menu cards lacked warmth/motion.
+- **Fix:**
+  - Moved the active sidebar indicator to a crisp **glowing right-aligned orange dot** so all 6 nav icons stay perfectly aligned vertically with zero corner clipping.
+  - Added **10 unique character-specific reaction lines** (`reactionMap` + `pickVariedLine`) in `ProfilePage.tsx`.
+  - Upgraded `OrdersPage.tsx` with staggered **`order-card-enter`** animations, restaurant cover banners, item chips, hover lift, spinning `RotateCcw` Reorder icon, and a lonely Genie empty state.
+  - Passed `defaultUserName={user?.name}` to `GroupOrderView`, blocked silent `"Guest"` sends with a friendly inline prompt, persisted names properly, replaced the OS `<select>` with **4 animated diet pills**, and upgraded Group menu cards with `getDishVariantInfo()` badges + glossy sheen sweep + hover zoom.
+  - Animated **all 10 DiceBear avatars** (`avatar-bob` staggered gentle tilt/bob + hover bounce) in `avatars.tsx` & `index.css`.
+  - Upgraded both **Genie Chat** and **Group Chat** composers into sleek floating pill frames with a warm animated focus glow ring (`.composer-shell:focus-within`) and gradient Send buttons.
+- **Files Changed:** `apps/web/src/App.tsx`, `apps/web/src/components/GroupOrderView.tsx`, `apps/web/src/components/OrdersPage.tsx`, `apps/web/src/components/ProfilePage.tsx`, `apps/web/src/lib/avatars.tsx`, `apps/web/src/index.css`
+- **Status:** Built, verified & pushed to `origin/main`.
+
+---
 
 ### #21 — Full 50-File (19,165-Line) Static & Live Audit Polish
 - **Found:** 2026-12-25 (08:56 IST) — Day 4 morning full-codebase audit

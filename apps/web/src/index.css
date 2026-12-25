@@ -353,3 +353,33 @@ html[data-theme="dark"] .dish-sheen {
 .nav-icon-pop {
   animation: nav-icon-pop-anim 0.32s cubic-bezier(0.22, 1, 0.36, 1) both;
 }
+
+/* ── Animated Character Avatars (gentle lively bob + playful hover bounce) ── */
+@keyframes avatar-bob-anim {
+  0%, 100% { transform: translateY(0) rotate(0deg); }
+  35% { transform: translateY(-2.5px) rotate(-3deg); }
+  70% { transform: translateY(-1px) rotate(3deg); }
+}
+.avatar-bob {
+  animation: avatar-bob-anim 3.2s ease-in-out infinite;
+  transition: transform 0.22s cubic-bezier(0.22, 1, 0.36, 1);
+}
+.avatar-bob:hover {
+  animation-play-state: paused;
+  transform: scale(1.14) rotate(-5deg);
+}
+
+/* ── Staggered Orders card entrance ───────────────────────────────────────── */
+@keyframes order-card-enter-anim {
+  0% { opacity: 0; transform: translateY(14px) scale(0.975); }
+  100% { opacity: 1; transform: translateY(0) scale(1); }
+}
+.order-card-enter {
+  animation: order-card-enter-anim 0.38s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+/* ── Floating composer focus glow ─────────────────────────────────────────── */
+.composer-shell:focus-within {
+  box-shadow: 0 0 0 3px rgba(249, 115, 22, 0.22), 0 10px 26px -12px rgba(249, 115, 22, 0.35);
+  border-color: rgba(249, 115, 22, 0.75);
+}

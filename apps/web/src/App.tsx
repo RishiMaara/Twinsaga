@@ -780,6 +780,7 @@ export default function App() {
       <GroupOrderView
         code={groupRouteCode}
         isAuthed={Boolean(user)}
+        defaultUserName={user?.name}
         onExit={() => {
           window.history.pushState({}, "", "/");
           setGroupRouteCode(null);
@@ -1061,9 +1062,6 @@ export default function App() {
                     : "text-stone-600 hover:bg-stone-100 hover:text-stone-900 hover:translate-x-1"
                 }`}
               >
-                {active && (
-                  <span className="nav-pill-bar absolute left-0 top-1.5 bottom-1.5 w-1 rounded-r-full bg-orange-500" />
-                )}
                 <span className="flex items-center gap-2.5">
                   <Icon
                     className={`h-4 w-4 transition-transform duration-200 ${
@@ -1074,11 +1072,13 @@ export default function App() {
                   />
                   {item.label}
                 </span>
-                {item.key === "orders" && activeOrdersCount > 0 && (
+                {item.key === "orders" && activeOrdersCount > 0 ? (
                   <span className="rounded-full bg-orange-500 px-1.5 py-0.5 text-[9.5px] font-bold text-white shadow-sm">
                     {activeOrdersCount}
                   </span>
-                )}
+                ) : active ? (
+                  <span className="nav-pill-bar h-2 w-2 shrink-0 rounded-full bg-orange-500 shadow-[0_0_8px_rgba(249,115,22,0.85)]" />
+                ) : null}
               </button>
             );
           })}
@@ -1612,20 +1612,20 @@ export default function App() {
               </div>
             </div>
 
-            {/* Sleek Composer */}
-            <div className="shrink-0 border-t border-stone-200/70 bg-white px-4 py-3 md:px-8">
+            {/* Sleek Animated Composer */}
+            <div className="shrink-0 border-t border-stone-200/70 bg-white/95 px-4 py-3 backdrop-blur md:px-8">
               <form
                 onSubmit={(e) => {
                   e.preventDefault();
                   void sendMessage(input);
                 }}
-                className="mx-auto flex max-w-3xl items-center gap-2"
+                className="composer-shell mx-auto flex max-w-3xl items-center gap-2 rounded-3xl border border-stone-200/90 bg-stone-50/80 p-1.5 transition-all duration-200"
               >
                 <button
                   type="button"
                   onClick={toggleVoice}
                   title={voiceActive ? "Stop listening" : "Speak your order (English / Hinglish)"}
-                  className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl border transition-all ${
+                  className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl border transition-all active:scale-95 ${
                     voiceActive
                       ? "border-red-500 bg-gradient-to-br from-red-500 to-orange-500 text-white shadow-lg shadow-red-500/30"
                       : "border-orange-200/80 bg-gradient-to-br from-orange-50 to-white text-orange-600 hover:border-orange-400 hover:shadow-sm"
@@ -1646,16 +1646,16 @@ export default function App() {
                   placeholder={
                     voiceActive
                       ? "Listening in English or Hinglish..."
-                      : `Ask Genie: "${activePlaceholder}" (Tab to use)`
+                      : `Ask Genie: "${activePlaceholder}" (Tab)`
                   }
-                  className="h-11 flex-1 rounded-2xl border border-stone-200 bg-stone-50/70 px-4 text-sm outline-none transition focus:border-orange-500 focus:bg-white"
+                  className="h-10 flex-1 bg-transparent px-2 text-sm font-medium outline-none"
                 />
                 <button
                   type="submit"
                   disabled={sending || !input.trim()}
-                  className="flex h-11 shrink-0 items-center gap-1.5 rounded-2xl bg-orange-600 px-5 text-sm font-bold text-white shadow-sm transition hover:bg-orange-700 disabled:opacity-45"
+                  className="group/send flex h-10 shrink-0 items-center gap-1.5 rounded-2xl bg-gradient-to-r from-orange-500 to-orange-600 px-5 text-sm font-bold text-white shadow-sm shadow-orange-500/25 transition hover:from-orange-600 hover:to-red-500 active:scale-95 disabled:opacity-45"
                 >
-                  <Send className="h-4 w-4" />
+                  <Send className="h-4 w-4 transition-transform group-hover/send:translate-x-0.5 group-hover/send:-translate-y-0.5" />
                   <span className="hidden sm:inline">Send</span>
                 </button>
               </form>

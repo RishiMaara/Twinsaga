@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import { ArrowLeft, Check, ChevronDown, Copy, MessageSquare, Minus, Plus, Send, ShieldCheck, Sparkles, Trash2, Users } from "lucide-react";
+import { ArrowLeft, Check, Copy, MessageSquare, Minus, Plus, Send, ShieldCheck, Sparkles, Trash2, Users } from "lucide-react";
 import { api } from "../api";
-import { FoodImage, getDishImageUrl, getRestaurantImageUrl } from "../lib/foodImages";
+import { FoodImage, getDishImageUrl, getDishVariantInfo, getRestaurantImageUrl } from "../lib/foodImages";
 import { CharacterAvatar, GROUP_AVATARS, resolveAvatar, type GroupAvatarOption } from "../lib/avatars";
 import { GenieMascot, type GenieMood } from "./GenieMascot";
 import { RichText } from "./RichText";
@@ -49,9 +49,10 @@ interface GroupRoom {
 export const GroupOrderView: React.FC<{
   code: string;
   isAuthed: boolean;
+  defaultUserName?: string;
   onExit: () => void;
   onPreviewReady?: () => void;
-}> = ({ code, isAuthed, onExit, onPreviewReady }) => {
+}> = ({ code, isAuthed, defaultUserName, onExit, onPreviewReady }) => {
   const [room, setRoom] = useState<GroupRoom | null>(null);
   const [dishes, setDishes] = useState<
     Array<{
@@ -67,11 +68,20 @@ export const GroupOrderView: React.FC<{
   >([]);
   const [name, setName] = useState(() => {
     try {
-      return localStorage.getItem("twiggy_group_name") ?? "";
+      const saved = localStorage.getItem("twiggy_group_name")?.trim();
+      if (saved && saved.toLowerCase() !== "guest") return saved;
     } catch {
-      return "";
+      // ignore
     }
+    return defaultUserName?.trim() || "";
   });
+
+  useEffect(() => {
+    if (!name.trim() && defaultUserName?.trim()) {
+      setName(defaultUserName.trim());
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [defaultUserName]);
   const [diet, setDiet] = useState("veg");
   const [allergens, setAllergens] = useState("");
   const [selectedAvatarId, setSelectedAvatarId] = useState<string>(() => {
@@ -298,7 +308,16 @@ export const GroupOrderView: React.FC<{
     const text = (overrideText ?? chatInput).trim();
     if (!text || chatSending) return;
     setError(null);
-    const sender = name.trim() || "Guest";
+    const sender = name.trim() || defaultUserName?.trim() || "";
+    if (!sender) {
+      setError("Please enter your name above first so Genie knows who you are!");
+      return;
+    }
+    try {
+      localStorage.setItem("twiggy_group_name", sender);
+    } catch {
+      // ignore
+    }
     setChatSending(true);
     setChatInput("");
     try {
@@ -518,32 +537,52 @@ export const GroupOrderView: React.FC<{
                     <ShieldCheck className="h-4 w-4 text-emerald-600" />
                     Your safety profile for this order
                   </div>
-                  <div className="grid gap-3 sm:grid-cols-3">
+                  <div className="grid gap-3 sm:grid-cols-2">
                     <input
                       value={name}
-                      onChange={(e) => setName(e.target.value)}
+                      onChange={(e) => {
+                        setName(e.target.value);
+                        try {
+                          if (e.target.value.trim()) localStorage.setItem("twiggy_group_name", e.target.value.trim());
+                        } catch {
+                          // ignore
+                        }
+                      }}
                       placeholder="Your name (e.g. Priya)"
-                      className="h-10 rounded-xl border border-stone-200 bg-stone-50/50 px-3 text-sm outline-none transition focus:border-orange-500 focus:bg-white"
+                      className="h-10 rounded-xl border border-stone-200 bg-stone-50/50 px-3 text-sm font-semibold outline-none transition focus:border-orange-500 focus:bg-white"
                     />
-                    <div className="relative">
-                      <select
-                        value={diet}
-                        onChange={(e) => setDiet(e.target.value)}
-                        className="h-10 w-full appearance-none rounded-xl border border-stone-200 bg-stone-50/50 pl-3 pr-9 text-sm font-medium outline-none transition focus:border-orange-500 focus:bg-white"
-                      >
-                        <option value="veg">Veg</option>
-                        <option value="jain">Jain</option>
-                        <option value="eggetarian">Eggetarian</option>
-                        <option value="nonveg">Non-Veg</option>
-                      </select>
-                      <ChevronDown className="pointer-events-none absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 text-stone-400" />
-                    </div>
                     <input
                       value={allergens}
                       onChange={(e) => setAllergens(e.target.value)}
                       placeholder="Allergens (e.g. peanut, dairy)"
                       className="h-10 rounded-xl border border-stone-200 bg-stone-50/50 px-3 text-sm outline-none transition focus:border-orange-500 focus:bg-white"
                     />
+                  </div>
+                  {/* Interactive Diet Pills (replaces plain OS select!) */}
+                  <div className="mt-2.5 flex flex-wrap gap-2">
+                    {[
+                      { id: "veg", label: "Veg", dot: "bg-emerald-500" },
+                      { id: "jain", label: "Jain", dot: "bg-green-600" },
+                      { id: "eggetarian", label: "Eggetarian", dot: "bg-amber-500" },
+                      { id: "nonveg", label: "Non-Veg", dot: "bg-red-500" },
+                    ].map((opt) => {
+                      const active = diet === opt.id;
+                      return (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          onClick={() => setDiet(opt.id)}
+                          className={`inline-flex items-center gap-1.5 rounded-full border px-3.5 py-1.5 text-xs font-bold transition-all active:scale-95 ${
+                            active
+                              ? "border-orange-500 bg-orange-600 text-white shadow-sm shadow-orange-500/25"
+                              : "border-stone-200 bg-stone-50 text-stone-700 hover:border-orange-300 hover:bg-orange-50/60"
+                          }`}
+                        >
+                          <span className={`h-2 w-2 rounded-full ${active ? "bg-white" : opt.dot}`} />
+                          {opt.label}
+                        </button>
+                      );
+                    })}
                   </div>
 
                   {/* 10 Distinct Character Avatar Picker — equal-height grid, zero baseline shift */}
@@ -592,31 +631,43 @@ export const GroupOrderView: React.FC<{
                     <h2 className="mb-3 shrink-0 text-sm font-bold text-[#1C1917]">
                       Add from {room.restaurant.name} ({dishes.length} dishes)
                     </h2>
-                    <div className="grid max-h-[430px] gap-2.5 overflow-y-auto pr-1 sm:grid-cols-2">
-                      {dishes.map((d) => (
+                    <div className="grid max-h-[450px] gap-3 overflow-y-auto pr-1 sm:grid-cols-2">
+                      {dishes.map((d) => {
+                        const variant = getDishVariantInfo(d.name);
+                        return (
                         <div
                           key={d.id}
-                          className={`flex items-center justify-between gap-2.5 rounded-2xl border p-2.5 transition ${
+                          className={`dish-magic-card group/gd relative flex items-center justify-between gap-2.5 overflow-hidden rounded-2xl border p-2.5 transition-all duration-200 ${
                             d.safeForParticipant
-                              ? "border-stone-100 bg-stone-50/60 hover:border-orange-200 hover:bg-white"
-                              : "border-red-100 bg-red-50/40"
+                              ? "border-stone-200/80 bg-white hover:-translate-y-0.5 hover:border-orange-300 hover:shadow-md hover:shadow-orange-500/10"
+                              : "border-red-200/70 bg-red-50/40"
                           }`}
                         >
-                          <FoodImage
-                            src={getDishImageUrl(d.name)}
-                            alt={d.name}
-                            className="h-14 w-14 shrink-0 rounded-xl"
-                          />
-                          <div className="min-w-0 flex-1">
-                            <div className="truncate text-xs font-extrabold text-stone-900">
+                          {d.safeForParticipant && <span className="dish-sheen pointer-events-none" />}
+                          <div className={`relative z-10 h-16 w-16 shrink-0 overflow-hidden rounded-xl ${variant.frameClass}`}>
+                            <FoodImage
+                              src={getDishImageUrl(d.name)}
+                              alt={d.name}
+                              className={`h-full w-full transition-transform duration-300 group-hover/gd:scale-110 ${variant.imgClass}`}
+                            />
+                            {variant.label && (
+                              <span className={`absolute bottom-0.5 left-0.5 rounded px-1 py-0.5 text-[7.5px] font-black leading-none ${variant.badgeClass}`}>
+                                {variant.label}
+                              </span>
+                            )}
+                          </div>
+                          <div className="relative z-10 min-w-0 flex-1">
+                            <div className="truncate text-xs font-extrabold text-stone-900 group-hover/gd:text-orange-700 transition">
                               {d.name}
                             </div>
-                            <div className="mt-0.5 text-[11px] font-bold text-stone-700">
-                              ₹{d.priceInr}
+                            <div className="mt-0.5 flex items-center gap-1.5 text-[11px] font-extrabold text-stone-800">
+                              <span>₹{d.priceInr}</span>
+                              {d.jainFriendly && (
+                                <span className="rounded bg-emerald-100 px-1.5 py-0.5 text-[8.5px] font-bold text-emerald-800">Jain</span>
+                              )}
                             </div>
                             <div className="text-[10px] text-stone-500">
                               {d.diet}
-                              {d.jainFriendly ? " • Jain" : ""}
                               {!d.safeForParticipant && (
                                 <span className="ml-1 font-bold text-red-600">• Blocked</span>
                               )}
@@ -625,9 +676,9 @@ export const GroupOrderView: React.FC<{
                           <button
                             disabled={busyItemId === d.id}
                             onClick={() => void handleAdd(d.id)}
-                            className={`shrink-0 rounded-xl p-2 text-white transition disabled:opacity-50 ${
+                            className={`relative z-10 shrink-0 rounded-xl p-2 text-white shadow-sm transition active:scale-90 disabled:opacity-50 ${
                               d.safeForParticipant
-                                ? "bg-orange-600 hover:bg-orange-700"
+                                ? "bg-gradient-to-br from-orange-500 to-orange-600 hover:from-orange-600 hover:to-red-500"
                                 : "bg-red-500 hover:bg-red-600"
                             }`}
                             title={
@@ -636,10 +687,11 @@ export const GroupOrderView: React.FC<{
                                 : (d.blockedReason ?? "Blocked by safety rules")
                             }
                           >
-                            <Plus className="h-4 w-4" />
+                            <Plus className="h-4 w-4 transition-transform duration-200 group-hover/gd:rotate-90" />
                           </button>
                         </div>
-                      ))}
+                        );
+                      })}
                     </div>
                   </div>
                 )}
@@ -854,7 +906,7 @@ export const GroupOrderView: React.FC<{
                     e.preventDefault();
                     void handleSendChat();
                   }}
-                  className="flex items-center gap-2"
+                  className="composer-shell flex items-center gap-2 rounded-2xl border border-stone-200 bg-stone-50/80 p-1.5 transition-all"
                 >
                   <input
                     value={chatInput}
@@ -862,17 +914,17 @@ export const GroupOrderView: React.FC<{
                     disabled={chatSending}
                     placeholder={
                       name.trim()
-                        ? `Message as ${name.trim()}... (mention @Genie or ask anything)`
-                        : "Message group as Guest... (enter your name above)"
+                        ? `Message as ${name.trim()}... (@Genie or chat live!)`
+                        : "Enter your name above, then chat with the group..."
                     }
-                    className="h-10 flex-1 rounded-xl border border-stone-200 bg-stone-50/60 px-3.5 text-xs outline-none transition focus:border-orange-500 focus:bg-white"
+                    className="h-9 flex-1 bg-transparent px-3 text-xs font-medium outline-none"
                   />
                   <button
                     type="submit"
                     disabled={chatSending || !chatInput.trim()}
-                    className="inline-flex h-10 shrink-0 items-center gap-1.5 rounded-xl bg-orange-600 px-4 text-xs font-bold text-white shadow-sm transition hover:bg-orange-700 disabled:opacity-45"
+                    className="group/send inline-flex h-9 shrink-0 items-center gap-1.5 rounded-xl bg-gradient-to-r from-orange-500 to-orange-600 px-4 text-xs font-bold text-white shadow-sm transition hover:from-orange-600 hover:to-red-500 active:scale-95 disabled:opacity-45"
                   >
-                    <Send className="h-3.5 w-3.5" />
+                    <Send className="h-3.5 w-3.5 transition-transform group-hover/send:translate-x-0.5 group-hover/send:-translate-y-0.5" />
                     Send
                   </button>
                 </form>

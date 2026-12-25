@@ -2,7 +2,7 @@ import React, { useEffect, useState } from "react";
 import { Check, MapPin, Save, ShieldCheck, Sparkles, User, Wallet } from "lucide-react";
 import { api } from "../api";
 import { CharacterAvatar, GROUP_AVATARS, getUserAvatarId, resolveAvatar, setUserAvatarId } from "../lib/avatars";
-import { triggerGenieReaction, GenieMascot } from "./GenieMascot";
+import { triggerGenieReaction, pickVariedLine, GenieMascot } from "./GenieMascot";
 import type { Diet, UserProfile } from "../types";
 
 const CITIES: Array<{ name: string; defaultAddress: string }> = [
@@ -212,7 +212,20 @@ export const ProfilePage: React.FC<{
                         onClick={() => {
                           setAvatarId(av.id);
                           setUserAvatarId(user.id, av.id);
-                          triggerGenieReaction(`Looking sharp as ${av.label}!`, "celebrate");
+                          const reactionMap: Record<string, { lines: string[]; mood: "celebrate" | "laugh" | "spicy" | "delicious" | "shield" | "greeting" }> = {
+                            chef: { lines: ["Yes Chef! Ready to cook up some orders!", "Kitchen hat on — let's feast!"], mood: "celebrate" },
+                            spice: { lines: ["Spicy energy unlocked! Bring the mirchi!", "Extra fiery vibe activated!"], mood: "spicy" },
+                            foodie: { lines: ["Fellow foodie spotted — I approve!", "Born to eat, forced to decide!"], mood: "delicious" },
+                            sunny: { lines: ["Bright & breezy! Great pick!", "Good vibes only on this plate!"], mood: "greeting" },
+                            chai: { lines: ["Chai-time icon! Samosa next?", "Warm & cozy energy — love it!"], mood: "delicious" },
+                            genie: { lines: ["Twinsies! Two Genies are better than one!", "Whoa, stealing my magic look!"], mood: "laugh" },
+                            cool: { lines: ["Smooth shades! Effortlessly iconic.", "Too cool for bland food!"], mood: "shield" },
+                            pixel: { lines: ["Retro 8-bit legend unlocked!", "Press Start to order biryani!"], mood: "celebrate" },
+                            yum: { lines: ["Maximum snack energy!", "That face says 'add to bag'!"], mood: "delicious" },
+                            vibe: { lines: ["Immaculate foodie aura!", "Certified main-character vibe!"], mood: "laugh" },
+                          };
+                          const r = reactionMap[av.id] ?? { lines: [`${av.label} avatar locked in!`], mood: "celebrate" as const };
+                          triggerGenieReaction(pickVariedLine(`av_${av.id}`, r.lines), r.mood);
                         }}
                         title={av.label}
                         className={`flex flex-col items-center justify-center gap-1 rounded-xl border px-1 py-1.5 transition ${

@@ -138,11 +138,14 @@ export const CharacterAvatar: React.FC<{
 }> = ({ avatar, name, sizeClass = "h-7 w-7", className = "" }) => {
   const [failed, setFailed] = useState(false);
 
+  const delayMs = (GROUP_AVATARS.findIndex((a) => a.id === avatar.id) % 5) * 280;
+
   if (failed) {
     const initial = name.trim()[0]?.toUpperCase() || "?";
     return (
       <span
-        className={`flex shrink-0 items-center justify-center rounded-full ${avatar.bg} text-[10px] font-extrabold text-stone-800 ring-2 ${avatar.ring} ${sizeClass} ${className}`}
+        style={{ animationDelay: `${delayMs}ms` }}
+        className={`avatar-bob flex shrink-0 items-center justify-center rounded-full ${avatar.bg} text-[10px] font-extrabold text-stone-800 ring-2 ${avatar.ring} ${sizeClass} ${className}`}
       >
         {initial}
       </span>
@@ -155,7 +158,8 @@ export const CharacterAvatar: React.FC<{
       alt={`${name} avatar (${avatar.label})`}
       loading="lazy"
       onError={() => setFailed(true)}
-      className={`shrink-0 rounded-full object-cover ${avatar.bg} ring-2 ${avatar.ring} ${sizeClass} ${className}`}
+      style={{ animationDelay: `${delayMs}ms` }}
+      className={`avatar-bob shrink-0 rounded-full object-cover ${avatar.bg} ring-2 ${avatar.ring} ${sizeClass} ${className}`}
     />
   );
 };
