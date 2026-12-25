@@ -143,9 +143,11 @@ export const GenieMascot: React.FC<{
   mood?: GenieMood;
   size?: number;
   showBadge?: boolean;
+  badgeLabel?: string;
   className?: string;
-}> = ({ mood = "idle", size = 56, showBadge = false, className = "" }) => {
+}> = ({ mood = "idle", size = 56, showBadge = false, badgeLabel, className = "" }) => {
   const meta = GENIE_MOOD_META[mood] ?? GENIE_MOOD_META.idle;
+  const displayedLabel = badgeLabel ?? meta.label;
   const animClass =
     mood === "celebrate" || mood === "laugh"
       ? "genie-bounce"
@@ -170,7 +172,7 @@ export const GenieMascot: React.FC<{
     <div
       key={mood}
       className={`animate-group-pop inline-flex flex-col items-center ${className}`}
-      title={`Genie: ${meta.label}`}
+      title={`Genie: ${displayedLabel}`}
     >
       <div
         className={`relative flex items-center justify-center rounded-full bg-gradient-to-br ${meta.bg} ring-2 ${meta.ring} shadow-sm transition-colors duration-300 ${animClass}`}
@@ -451,7 +453,7 @@ export const GenieMascot: React.FC<{
 
       {showBadge && (
         <span className="mt-1 whitespace-nowrap rounded-full border border-stone-200/80 bg-white/95 px-1.5 py-0.5 text-[8.5px] font-extrabold leading-none text-stone-700 shadow-sm">
-          {meta.label}
+          {displayedLabel}
         </span>
       )}
     </div>

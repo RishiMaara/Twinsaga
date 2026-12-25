@@ -546,7 +546,7 @@ export const ProfilePage: React.FC<{
 
               {(() => {
                 const pct = Math.max(0, Math.min(100, ((budget - 150) / (3500 - 150)) * 100));
-                const genieMood = budget < 500 ? "question" : budget < 2000 ? "greeting" : "money";
+                const genieMood = budget < 500 ? "delicious" : budget < 2000 ? "idle" : "money";
                 return (
                   <div className="relative mx-3 my-4 flex h-12 items-center select-none">
                     {/* Track line */}

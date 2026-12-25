@@ -365,7 +365,8 @@ export function createTwiggyMcpServer(user: UserProfile): McpServer {
       inputSchema: {
         query: z.string().optional().describe("Dish name, restaurant name, area, or craving (e.g. 'spicy paneer', 'biryani', 'Meghana')"),
         city: z.string().optional().describe("City override (defaults to user profile city)"),
-        cuisine: z.string().optional().describe("Cuisine filter (e.g. 'Andhra', 'South Indian', 'Jain', 'Biryani')"),
+        cuisine: z.string().optional().describe("Cuisine filter (e.g. 'South Indian', 'North Indian', 'Biryani', 'Healthy', 'Desserts', 'Chinese', 'Street Food', 'Seafood'). For Jain/Veg, pass diet='jain' or diet='veg' (cuisine='Jain' is also auto-mapped to diet='jain')."),
+        diet: z.enum(["veg", "jain", "eggetarian", "nonveg"]).optional().describe("Optional stricter dietary filter (e.g. 'jain' returns jain_friendly dishes across all open kitchens; never loosens the user profile diet)."),
         max_price: z.number().positive().optional().describe("Maximum dish price in INR"),
         min_rating: z.number().min(0).max(5).optional().describe("Minimum restaurant rating"),
         min_spice: z.number().int().min(0).max(5).optional().describe("Minimum spice level (1=mild, 5=fiery)"),
@@ -386,6 +387,7 @@ export function createTwiggyMcpServer(user: UserProfile): McpServer {
           query: args.query,
           city: args.city,
           cuisine: args.cuisine,
+          diet: args.diet,
           maxPrice: args.max_price,
           minRating: args.min_rating,
           minSpice: args.min_spice,

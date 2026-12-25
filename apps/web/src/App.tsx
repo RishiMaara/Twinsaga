@@ -1342,16 +1342,24 @@ export default function App() {
                 }
                 className="sidebar-profile-card group/prof relative flex items-center justify-between gap-1.5 overflow-hidden rounded-2xl border p-2 shadow-sm transition hover:shadow-md"
               >
-                {/* Crisp ambient city photo backdrop + gentle coastal wave tucked along the bottom */}
+                {/* Right-aligned landmark vignette so avatar & text stay crisp while the full landmark breathes cleanly */}
                 {["Bengaluru", "Mumbai", "Delhi", "Hyderabad", "Chennai", "Pune"].includes(user.city) && (
                   <>
                     <img
                       src={`/images/city_${user.city.toLowerCase()}.jpg`}
                       alt={user.city}
                       aria-hidden="true"
-                      className="pointer-events-none absolute inset-0 h-full w-full object-cover opacity-35 transition-opacity duration-300 group-hover/prof:opacity-45"
+                      className={`city-photo-fade pointer-events-none absolute inset-0 h-full w-full object-cover transition-opacity duration-300 group-hover/prof:opacity-95 ${
+                        user.city === "Hyderabad"
+                          ? "object-[center_28%]"
+                          : user.city === "Pune" || user.city === "Bengaluru" || user.city === "Delhi"
+                            ? "object-[center_36%]"
+                            : user.city === "Mumbai"
+                              ? "object-[center_58%]"
+                              : "object-[center_44%]"
+                      }`}
                     />
-                    <div className="pointer-events-none absolute inset-0 bg-gradient-to-r from-black/65 via-black/45 to-black/30" />
+                    <div className="pointer-events-none absolute inset-0 bg-gradient-to-r from-stone-900 via-stone-900/90 to-stone-900/20" />
                   </>
                 )}
                 <svg
@@ -1435,11 +1443,45 @@ export default function App() {
             <button
               type="button"
               onClick={toggleTheme}
-              title={theme === "dark" ? "Switch to light theme" : "Switch to dark theme"}
+              title={theme === "dark" ? "Switch to light theme (Sun rise)" : "Switch to dark theme (Moon rise)"}
               aria-label={theme === "dark" ? "Switch to light theme" : "Switch to dark theme"}
-              className="inline-flex h-8 w-8 items-center justify-center rounded-xl border border-stone-200 bg-white text-stone-600 transition hover:bg-stone-50 hover:text-orange-600"
+              className={`relative inline-flex h-8 w-8 items-center justify-center overflow-hidden rounded-xl border transition-colors duration-500 active:scale-90 ${
+                theme === "dark"
+                  ? "border-indigo-500/40 bg-indigo-950/70 text-indigo-200 hover:border-amber-400/60"
+                  : "border-amber-200 bg-amber-50 text-amber-600 hover:border-indigo-300"
+              }`}
             >
-              {theme === "dark" ? <Sun className="h-4 w-4 text-amber-400" /> : <Moon className="h-4 w-4" />}
+              {/* Subtle horizon line */}
+              <span
+                aria-hidden="true"
+                className={`pointer-events-none absolute inset-x-1 bottom-1 h-px rounded-full transition-colors duration-500 ${
+                  theme === "dark" ? "bg-indigo-300/30" : "bg-amber-400/45"
+                }`}
+              />
+              {/* Sun rises in light mode, sets below horizon in dark mode */}
+              <span
+                aria-hidden="true"
+                className={`celestial-icon ${
+                  theme === "light" ? "celestial-active text-amber-500" : "celestial-sun-set text-amber-400"
+                }`}
+              >
+                <Sun className="h-4 w-4" />
+              </span>
+              {/* Moon rises in dark mode with tiny twinkle stars, sets below horizon in light mode */}
+              <span
+                aria-hidden="true"
+                className={`celestial-icon ${
+                  theme === "dark" ? "celestial-active text-amber-200" : "celestial-moon-set text-indigo-500"
+                }`}
+              >
+                <Moon className="h-4 w-4" />
+                {theme === "dark" && (
+                  <>
+                    <span className="absolute right-1.5 top-1.5 h-1 w-1 animate-pulse rounded-full bg-amber-200" />
+                    <span className="absolute left-1.5 top-2 h-0.5 w-0.5 animate-pulse rounded-full bg-indigo-200" />
+                  </>
+                )}
+              </span>
             </button>
             <VoiceControl
               prefs={voicePrefs}

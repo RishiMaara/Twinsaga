@@ -145,13 +145,13 @@ const CUISINE_THEMES: Record<
   },
 };
 
-const CITY_IMAGE_MAP: Record<string, string> = {
-  Bengaluru: "/images/city_bengaluru.jpg",
-  Mumbai: "/images/city_mumbai.jpg",
-  Delhi: "/images/city_delhi.jpg",
-  Hyderabad: "/images/city_hyderabad.jpg",
-  Chennai: "/images/city_chennai.jpg",
-  Pune: "/images/city_pune.jpg",
+const CITY_IMAGE_MAP: Record<string, { src: string; pos: string }> = {
+  Bengaluru: { src: "/images/city_bengaluru.jpg", pos: "object-[center_38%]" },
+  Mumbai: { src: "/images/city_mumbai.jpg", pos: "object-[center_58%]" },
+  Delhi: { src: "/images/city_delhi.jpg", pos: "object-[center_38%]" },
+  Hyderabad: { src: "/images/city_hyderabad.jpg", pos: "object-[center_30%]" },
+  Chennai: { src: "/images/city_chennai.jpg", pos: "object-[center_44%]" },
+  Pune: { src: "/images/city_pune.jpg", pos: "object-[center_34%]" },
 };
 
 const CITY_TAGLINES: Record<string, string[]> = {
@@ -922,7 +922,7 @@ export const ExplorePage: React.FC<{
   }
 
   const activeTheme = resolveExploreTheme(cuisine, query, spicyOnly, under300);
-  const cityHeroImg = CITY_IMAGE_MAP[user.city];
+  const cityHeroMeta = CITY_IMAGE_MAP[user.city];
 
   return (
     <div
@@ -930,14 +930,15 @@ export const ExplorePage: React.FC<{
       className="explore-themed-canvas flex-1 overflow-y-auto px-4 py-6 md:px-8"
     >
       <div className="mx-auto max-w-5xl space-y-5">
-        <div className="relative z-30 flex flex-wrap items-center justify-between gap-4 rounded-3xl border border-stone-200/70 bg-stone-900 p-5 shadow-md">
-          {cityHeroImg && (
+        <div className="relative z-30 flex min-h-[126px] flex-wrap items-center justify-between gap-4 rounded-3xl border border-stone-200/70 bg-stone-900 px-6 py-5 shadow-md">
+          {cityHeroMeta && (
             <div className="pointer-events-none absolute inset-0 overflow-hidden rounded-3xl">
+              {/* Full-bleed right-focused landmark photo with seamless CSS alpha fade (zero vertical seam!) */}
               <img
-                src={cityHeroImg}
+                src={cityHeroMeta.src}
                 alt={user.city}
                 aria-hidden="true"
-                className="h-full w-full object-cover opacity-80 transition-transform duration-700"
+                className={`city-photo-fade absolute inset-0 h-full w-full object-cover ${cityHeroMeta.pos}`}
               />
               <div className="explore-city-scrim absolute inset-0" />
             </div>
@@ -954,6 +955,11 @@ export const ExplorePage: React.FC<{
                       : cuisine === "Desserts"
                         ? "delicious"
                         : "greeting"
+              }
+              badgeLabel={
+                !query.trim() && !spicyOnly && under300
+                  ? "Saver!"
+                  : undefined
               }
               size={58}
               showBadge

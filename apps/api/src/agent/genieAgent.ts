@@ -161,11 +161,15 @@ function buildSystemPrompt(
     availableCuisines: string[];
     unavailableCuisines: string[];
     safeBaseDishes: string[];
+    blockedByProfileDishes: string[];
+    safeJainDishCount: number;
+    openJainRestaurantCount: number;
   }
 ) {
   const catalogLines = cityCatalog
     ? `- Live catalog in ${user.city} (${cityCatalog.openRestaurantCount} open kitchens): ${cityCatalog.availableCuisines.join(", ")}${cityCatalog.unavailableCuisines.length ? ` | NOT available in ${user.city}: ${cityCatalog.unavailableCuisines.join(", ")}` : ""}
-- ONLY safe base dishes currently sold in ${user.city}: ${cityCatalog.safeBaseDishes.join(", ")}`
+- **Jain food IS available in ${user.city}:** ${cityCatalog.safeJainDishCount} safe Jain-friendly dishes across ${cityCatalog.openJainRestaurantCount} open kitchens (Jain is a DIET filter \`diet: "jain"\`, NOT a restaurant cuisine tag!).
+- Safe base dishes allowed for YOUR \`${user.diet}\` profile in ${user.city}: ${cityCatalog.safeBaseDishes.join(", ")}${cityCatalog.blockedByProfileDishes.length ? `\n- Dishes THAT DO EXIST in ${user.city} kitchens **but are BLOCKED by your \`${user.diet}\` / allergen profile**: ${cityCatalog.blockedByProfileDishes.join(", ")}` : ""}`
     : "";
   return `You are **Genie**, Twiggy's friendly, sharp AI food ordering assistant across 6 Indian cities.
 You understand English AND Hinglish naturally (reply in the user's language style when they speak Hinglish!).
@@ -183,6 +187,9 @@ ${pendingCfm.id ? `- ACTIVE PENDING ORDER PREVIEW: confirmation_id=${pendingCfm.
 
 STRICT CATALOG GROUNDING (CRITICAL — ZERO HALLUCINATION):
 - NEVER suggest, name, or offer ANY dish, drink, dessert, or cuisine (e.g. fruit bowl, juice, kheer, ice cream, gulab jamun, rasmalai, etc.) unless it is listed in the live catalog above OR returned by an MCP tool in this conversation!
+- **JAIN / VEG / EGGETARIAN / NON-VEG are DIET filters, NOT cuisine tags!** Whenever the user asks for Jain food (even if their profile is non-veg or veg), ALWAYS call \`search_restaurants\` with \`diet: "jain"\` and NO \`cuisine: "Jain"\` — NEVER claim "Jain cuisine isn't available"! All 6 cities have real Jain-friendly dishes.
+- **DISTINGUISH "NOT SOLD IN CITY" VS "BLOCKED BY YOUR PROFILE" (CRITICAL HONESTY!):** If a dish (like Chicken, Fish, Egg, Paneer, etc.) appears in \`blockedByProfileDishes\` above, **NEVER say it isn't available in ${user.city} or isn't in the live catalog!** Say clearly: *"Kitchens in ${user.city} do sell <dish>, but it's blocked because your profile is set to **${user.diet}** (or your blocked allergens)."* Then offer safe alternatives!
+- If the user's request is truly not sold anywhere in ${user.city} (e.g. Desserts in Mumbai, Healthy/Salad in Bengaluru), say plainly that ${user.city} kitchens don't currently carry that category.
 - If the user asks for something NOT in ${user.city}'s live catalog (or a tool returns \`totalMatches: 0\` / \`noExactDishMatch: true\`), state plainly that it isn't available in ${user.city} and ONLY suggest real safe dishes from the live catalog above or \`sampleSafeDishesInCity\`.
 
 ASK VS ACT POLICY:
@@ -591,10 +598,25 @@ export async function runGenieTurn(input: GenieChatInput): Promise<GenieChatOutp
     }
 
     // General search_restaurants argument hygiene: ensure clear category & explicit
-    // low-price / fastest sort intents from the user message are never dropped by the LLM.
+    // diet/low-price/fastest sort intents from the user message are never dropped by the LLM.
     if (name === "search_restaurants") {
       const um = userMessage.toLowerCase();
       const nextArgs: Record<string, unknown> = { ...args };
+      const rawCuisine = String(nextArgs.cuisine ?? "").trim().toLowerCase();
+      // Never pass dietary labels like "Jain" or "Veg" as a restaurant cuisine tag!
+      if (rawCuisine === "jain" || /\bjain\b/.test(um)) {
+        nextArgs.diet = "jain";
+        if (rawCuisine === "jain") delete nextArgs.cuisine;
+      } else if (["veg", "vegetarian", "pure veg", "pure-veg"].includes(rawCuisine)) {
+        nextArgs.diet = nextArgs.diet || "veg";
+        delete nextArgs.cuisine;
+      } else if (["egg", "eggetarian", "nonveg", "non-veg", "non veg"].includes(rawCuisine)) {
+        delete nextArgs.cuisine;
+      }
+      // If user explicitly asked for non-veg options, tag query so non-veg dishes rank/filter strictly
+      if (/\bnon[\s-]?veg\b/.test(um) && !/\bnon[\s-]?veg\b/i.test(String(nextArgs.query ?? ""))) {
+        nextArgs.query = `${String(nextArgs.query ?? "").trim()} nonveg`.trim();
+      }
       if (!nextArgs.cuisine) {
         if (/\b(dess?erts?|sweet|gulab\s+[gj]amun|gulam\s+[gj]amun|rasmalai|fruit\s+custard|kheer|halwa|cake)\b/.test(um)) {
           nextArgs.cuisine = "Desserts";

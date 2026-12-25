@@ -10,6 +10,12 @@ A running, honest engineering diary of real bugs caught during live testing, roo
 
 | # | Date | Area | Issue | Status |
 |---|------|------|-------|--------|
+| 38 | 2026-12-25 | UI / API / Agent Honesty | Hard seam on Explore banner image; `"chicken not in Chennai catalog"` when actually blocked by profile diet; `"fastest nonveg"` surfaced Veg Thali card | Fixed (local) |
+| 37 | 2026-12-25 | Dark Mode / Theme Icon / Budget UX | `bg-stone-100/80` locked address unreadable in dark mode; abrupt theme toggle; judgmental `?` under ₹500 & waving `"Hi!"` at ₹650 | Fixed (local) |
+| 36 | 2026-12-25 | UI / City Image Framing | `16:9` landmark photos stretched/cropped via `object-center` inside narrow Explore banner & sidebar card | Fixed (local) |
+| 35 | 2026-12-25 | UI / Genie Badge | `Under ₹300` filter reused `mood="money"` badge saying **`"Big order!"`** | Fixed (local) |
+| 35 | 2026-12-25 | UI / Genie Badge | `Under ₹300` filter reused `mood="money"` badge saying **`"Big order!"`** | Fixed (local) |
+| 34 | 2026-12-25 | API / MCP / Agent | Genie claimed `"Jain cuisine isn't available"` in Chennai/Delhi/Mumbai/Pune despite **768 Jain dishes across all 6 cities** | Fixed & verified (local) |
 | 33 | 2026-12-25 | Agent / Search Hygiene | Live LLM occasionally dropped `cuisine` / `sort_by: "price"` on typos (`UX-10`, `UX-11`) | Committed (`14/14` verified) |
 | 32 | 2026-12-25 | Agent / Order Lifecycle / UI | Duplicate sidebar dot, orders jumped to `DELIVERED` in 60s instead of `etaMin / 5`, Genie hallucinated `"sent note to chef"` on active/transit orders | Committed |
 | 31 | 2026-12-25 | UI / Alignment / Z-Index / Audio | Sidebar `Non-V` clip + wave overlap, Sort dropdown clipped behind Explore banner, faded banner image, editable dataset address, no city sounds | Committed |
@@ -47,6 +53,70 @@ A running, honest engineering diary of real bugs caught during live testing, roo
 ---
 
 ## Detailed Entries
+
+### #38 — Seamless Alpha-Masked City Banners, Profile-Blocked vs City-Missing Honesty & Non-Veg Filter Fix
+- **Found:** 2026-12-25 (19:44 IST) — user screenshot of vertical seam on Explore Chennai banner + two live chat bugs (`"Fastest nonveg option"` card showed `Veg Thali (Coastal)`; `eggetarian`/`jain` user asking for chicken was told *"not part of the live catalog in Chennai"*)
+- **Fixes Applied:**
+  1. **Seamless Full-Bleed City Banner (`index.css`, `ExplorePage.tsx`, `App.tsx`):** Removed `sm:w-[64%] md:w-[56%]` hard edge and added `.city-photo-fade` CSS alpha mask (`linear-gradient(to right, transparent 0%, black 52%, black 100%)`) so landmark photos dissolve seamlessly with zero vertical seam while keeping focal points intact.
+  2. **City-Missing vs Profile-Blocked Distinction (`commerce.ts`, `genieAgent.ts`):** Added `blockedByProfileDishes` to `getCityCatalogSnapshot()` and updated `buildSystemPrompt` so Genie **never** falsely says a city doesn't sell chicken/fish/egg when it's actually blocked by the user's `diet` or `allergens`!
+  3. **Explicit `nonveg` Filtering (`commerce.ts`):** Added `explicitNonVegOnly` when the user queries `"nonveg"` / `"non-veg"` so `"Fastest nonveg option"` only surfaces real `diet === "nonveg"` dishes (never `Veg Thali (Coastal)`!).
+- **Files Changed:** `apps/web/src/index.css`, `apps/web/src/components/ExplorePage.tsx`, `apps/web/src/App.tsx`, `apps/api/src/services/commerce.ts`, `apps/api/src/agent/genieAgent.ts`
+- **Status:** Built & verified locally (not pushed yet).
+
+---
+
+### #37 — Dark-Mode Opacity Audit, Sun-Set / Moon-Rise Toggle & Respectful Budget Slider Faces
+- **Found:** 2026-12-25 (19:35 IST) — 4 user screenshots (static theme icon, unreadable white-on-gray locked address in dark mode, waving `"Hi!"` at ₹650, `?` confused face at ₹350)
+- **Fixes Applied:**
+  1. **Dark Mode Opacity Coverage (`index.css`):** Added missing dark overrides for `bg-stone-100/80`, `/90`, `/70`, `/60`, `bg-stone-50/90`, `/40`, `bg-stone-200/90`, `/80`, `/60`, and `bg-white/80`, `/70` — locked address & every translucent surface are crisp in dark mode.
+  2. **Animated Sun-Set / Moon-Rise Toggle (`App.tsx`, `index.css`):** Replaced instant icon swap with a horizon-arc animation (sun sets below horizon as moon rises with twinkling stars in dark mode, and reverses cleanly on light mode!).
+  3. **Respectful Budget Slider Genie (`ProfilePage.tsx`):** `< ₹500` now shows **`delicious`** (happy smart saver, zero `?` judgment!), `₹500–₹1,999` shows **`idle`** (calm content smile, no waving `"Hi!"`!), and `≥ ₹2,000` shows **`money`** (₹-eyes feast tier).
+- **Files Changed:** `apps/web/src/index.css`, `apps/web/src/App.tsx`, `apps/web/src/components/ProfilePage.tsx`
+- **Status:** Built & live locally (not pushed yet).
+
+---
+
+### #36 — Proper Aspect-Aware City Landmark Framing (Explore Banner & Sidebar Profile Card)
+- **Found:** 2026-12-25 (19:32 IST) — user screenshots of Pune's `city_pune.jpg` cropped heavily across the skinny Explore banner & sidebar profile card
+- **Root Cause:** Stretching a `16:9` landmark photograph full-width with default `object-center` inside `10:1` / `4:1` strips chopped off the sky, domes, minarets, hills, and gate arches.
+- **Fix:** Switched both cards to a **right-framed landmark layout** (`sm:w-[64%] md:w-[56%]` on Explore `min-h-[126px]` + `w-[62%]` on sidebar card) smoothly faded into the solid dark left surface where Genie/avatar & text stay razor-sharp, with **per-city focal-point framing** (`Hyderabad 30%`, `Pune 34%`, `Bengaluru/Delhi 38%`, `Chennai 44%`, `Mumbai 58%`).
+- **Files Changed:** `apps/web/src/components/ExplorePage.tsx`, `apps/web/src/App.tsx`, `apps/web/src/index.css`
+- **Status:** Built & live locally (not pushed yet).
+
+---
+
+### #35 — Fixed Misleading `"Big order!"` Badge on `Under ₹300` Filter
+- **Found:** 2026-12-25 (19:31 IST) — user screenshot of Explore Pune with **`Under ₹300`** selected while Genie's badge said **`Big order!`**
+- **Root Cause:** `mood="money"` in `GenieMascot.tsx` defaulted its label to `"Big order!"` (meant for `> ₹2,000` high-value orders), and `ExplorePage.tsx` reused `mood="money"` for the `Under ₹300` saver filter.
+- **Fix:** Added optional `badgeLabel` override prop to `<GenieMascot />` and passed `badgeLabel="Saver!"` when `Under ₹300` is active (keeping `"Big order!"` strictly for `> ₹2,000` orders).
+- **Files Changed:** `apps/web/src/components/GenieMascot.tsx`, `apps/web/src/components/ExplorePage.tsx`
+- **Status:** Built & live locally (not pushed yet).
+
+---
+
+### #35 — Fixed Misleading `"Big order!"` Badge on `Under ₹300` Filter
+- **Found:** 2026-12-25 (19:31 IST) — user screenshot of Explore Pune with **`Under ₹300`** selected while Genie's badge said **`Big order!`**
+- **Root Cause:** `mood="money"` in `GenieMascot.tsx` defaulted its label to `"Big order!"` (meant for `> ₹2,000` high-value orders), and `ExplorePage.tsx` reused `mood="money"` for the `Under ₹300` saver filter.
+- **Fix:** Added optional `badgeLabel` override prop to `<GenieMascot />` and passed `badgeLabel="Saver!"` when `Under ₹300` is active (keeping `"Big order!"` strictly for `> ₹2,000` orders).
+- **Files Changed:** `apps/web/src/components/GenieMascot.tsx`, `apps/web/src/components/ExplorePage.tsx`
+- **Status:** Built & live locally (not pushed yet).
+
+---
+
+### #34 — Fixed `"Jain cuisine isn't available"` Bug Across All 6 Cities (768 Real Jain Dishes!)
+- **Found:** 2026-12-25 (19:23 IST) — user tested `"Find me a Jain dinner under ₹250"` / `"find me jain food"` in Chennai, Delhi, Mumbai & Pune and Genie falsely claimed Jain food wasn't available
+- **Root Cause:** Three compounding bugs:
+  1. `mcp/server.ts` line 368 literally suggested passing `'Jain'` in `cuisine`, even though `jain_friendly` is a **diet attribute**, not a restaurant cuisine tag.
+  2. `commerce.ts` `searchRestaurants()` tried matching `r.cuisineTags.includes("jain")` → returned `0` results.
+  3. `getCityCatalogSnapshot()` only listed restaurant cuisine tags in `buildSystemPrompt`, so Gemini saw no `"Jain"` cuisine in Mumbai/Pune and falsely refused from memory without calling a tool.
+- **Fix:**
+  1. `commerce.ts`: `searchRestaurants()` now maps diet labels (`jain`, `veg`, `vegetarian`, `eggetarian`, `nonveg`) passed in `cuisine`/`query` to strict diet filtering (`jain_friendly: true`) without ever loosening a stricter user profile diet; `getCityCatalogSnapshot()` now reports exact `safeJainDishCount` & `openJainRestaurantCount`.
+  2. `mcp/server.ts`: Updated `search_restaurants` schema to expose `diet` and clarify `Jain` maps to `diet='jain'`.
+  3. `genieAgent.ts`: Updated `buildSystemPrompt` with live city Jain counts & rule + `callMcpTool` strips `cuisine: "Jain"` and sets `diet: "jain"`.
+- **Files Changed:** `apps/api/src/services/commerce.ts`, `apps/api/src/mcp/server.ts`, `apps/api/src/agent/genieAgent.ts`
+- **Status:** Built & verified locally (ask before pushing to `origin/main` / Vercel).
+
+---
 
 ### #33 — General `search_restaurants` Cuisine & Sort-Intent Hygiene (`test:ux` 12/14 → 14/14)
 - **Found:** 2026-12-25 (12:00 IST) — live `npm run test:ux` showed `UX-10` & `UX-11` variance when `gemini-3.5-flash-lite` omitted `cuisine` or `sort_by: "price"`

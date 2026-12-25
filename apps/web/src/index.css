@@ -132,18 +132,31 @@ html[data-theme="dark"] .bg-\[\#f8f5f0\] {
 }
 html[data-theme="dark"] .bg-white,
 html[data-theme="dark"] .bg-white\/95,
+html[data-theme="dark"] .bg-white\/90,
 html[data-theme="dark"] .bg-white\/85,
-html[data-theme="dark"] .bg-white\/90 {
+html[data-theme="dark"] .bg-white\/80,
+html[data-theme="dark"] .bg-white\/70 {
   background-color: #1c1a17 !important;
 }
 html[data-theme="dark"] .bg-stone-50,
+html[data-theme="dark"] .bg-stone-50\/90,
+html[data-theme="dark"] .bg-stone-50\/80,
 html[data-theme="dark"] .bg-stone-50\/70,
+html[data-theme="dark"] .bg-stone-50\/60,
 html[data-theme="dark"] .bg-stone-50\/50,
-html[data-theme="dark"] .bg-stone-100 {
+html[data-theme="dark"] .bg-stone-50\/40,
+html[data-theme="dark"] .bg-stone-100,
+html[data-theme="dark"] .bg-stone-100\/90,
+html[data-theme="dark"] .bg-stone-100\/80,
+html[data-theme="dark"] .bg-stone-100\/70,
+html[data-theme="dark"] .bg-stone-100\/60 {
   background-color: #25221d !important;
 }
 html[data-theme="dark"] .bg-stone-200,
-html[data-theme="dark"] .bg-stone-200\/70 {
+html[data-theme="dark"] .bg-stone-200\/90,
+html[data-theme="dark"] .bg-stone-200\/80,
+html[data-theme="dark"] .bg-stone-200\/70,
+html[data-theme="dark"] .bg-stone-200\/60 {
   background-color: #322e28 !important;
 }
 html[data-theme="dark"] .border-stone-100,
@@ -680,8 +693,34 @@ html[data-theme="dark"] .explore-themed-canvas[data-explore-theme="budget"] {
   --exp-bg: linear-gradient(180deg, rgba(120, 53, 15, 0.48) 0%, rgba(64, 40, 12, 0.26) 42%, transparent 100%);
 }
 .explore-city-scrim {
-  background: linear-gradient(90deg, rgba(16, 14, 12, 0.72) 0%, rgba(16, 14, 12, 0.36) 52%, rgba(16, 14, 12, 0.14) 100%);
+  background: linear-gradient(90deg, rgba(28, 25, 23, 0.96) 0%, rgba(28, 25, 23, 0.88) 30%, rgba(28, 25, 23, 0.45) 58%, rgba(28, 25, 23, 0.16) 84%, rgba(28, 25, 23, 0.35) 100%);
 }
 html[data-theme="dark"] .explore-city-scrim {
-  background: linear-gradient(90deg, rgba(14, 12, 10, 0.8) 0%, rgba(14, 12, 10, 0.44) 55%, rgba(14, 12, 10, 0.2) 100%) !important;
+  background: linear-gradient(90deg, rgba(23, 20, 18, 0.96) 0%, rgba(23, 20, 18, 0.88) 30%, rgba(23, 20, 18, 0.48) 58%, rgba(23, 20, 18, 0.2) 84%, rgba(23, 20, 18, 0.42) 100%) !important;
+}
+.city-photo-fade {
+  -webkit-mask-image: linear-gradient(to right, transparent 0%, rgba(0, 0, 0, 0.35) 22%, black 52%, black 100%);
+  mask-image: linear-gradient(to right, transparent 0%, rgba(0, 0, 0, 0.35) 22%, black 52%, black 100%);
+}
+
+/* ── Sun-Set / Moon-Rise Theme Toggle Animation ───────────────────────────── */
+.celestial-icon {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: transform 0.65s cubic-bezier(0.34, 1.45, 0.55, 1), opacity 0.45s ease;
+}
+.celestial-active {
+  opacity: 1;
+  transform: translate(0, 0) rotate(0deg) scale(1);
+}
+.celestial-sun-set {
+  opacity: 0;
+  transform: translate(10px, 18px) rotate(65deg) scale(0.55);
+}
+.celestial-moon-set {
+  opacity: 0;
+  transform: translate(-10px, 18px) rotate(-65deg) scale(0.55);
 }

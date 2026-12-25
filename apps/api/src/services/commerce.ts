@@ -129,6 +129,9 @@ export async function getCityCatalogSnapshot(user: UserProfile): Promise<{
   availableCuisines: string[];
   unavailableCuisines: string[];
   safeBaseDishes: string[];
+  blockedByProfileDishes: string[];
+  safeJainDishCount: number;
+  openJainRestaurantCount: number;
 }> {
   const { restRows, dishRows } = await loadCityCatalogCached(user.city);
   const openRests = restRows.filter((r) => r.isOpen);
@@ -145,21 +148,33 @@ export async function getCityCatalogSnapshot(user: UserProfile): Promise<{
   const userDiet = normalizeDiet(user.diet);
   const excludedAllergens = normalizeAllergens(user.allergens);
   const baseDishSet = new Set<string>();
+  const blockedDishSet = new Set<string>();
+  let safeJainDishCount = 0;
+  const openJainRestIds = new Set<string>();
   for (const d of dishRows) {
     if (!openRestIds.has(d.restaurantId) || !d.isAvailable) continue;
-    const check = evaluateDishSafety(
-      { diet: userDiet, allergens: excludedAllergens },
-      {
-        id: d.id,
-        name: d.name,
-        description: d.descriptionSanitized,
-        diet: d.diet,
-        jainFriendly: d.jainFriendly,
-        allergens: d.allergens,
+    const dishMeta = {
+      id: d.id,
+      name: d.name,
+      description: d.descriptionSanitized,
+      diet: d.diet,
+      jainFriendly: d.jainFriendly,
+      allergens: d.allergens,
+    };
+    const check = evaluateDishSafety({ diet: userDiet, allergens: excludedAllergens }, dishMeta);
+    const baseName = stripDishVariant(d.name);
+    if (!check.safe) {
+      blockedDishSet.add(baseName);
+      continue;
+    }
+    baseDishSet.add(baseName);
+    if (d.jainFriendly) {
+      const jainCheck = evaluateDishSafety({ diet: "jain", allergens: excludedAllergens }, dishMeta);
+      if (jainCheck.safe) {
+        safeJainDishCount++;
+        openJainRestIds.add(d.restaurantId);
       }
-    );
-    if (!check.safe) continue;
-    baseDishSet.add(stripDishVariant(d.name));
+    }
   }
 
   return {
@@ -168,6 +183,9 @@ export async function getCityCatalogSnapshot(user: UserProfile): Promise<{
     availableCuisines,
     unavailableCuisines,
     safeBaseDishes: [...baseDishSet].sort(),
+    blockedByProfileDishes: [...blockedDishSet].filter((b) => !baseDishSet.has(b)).sort(),
+    safeJainDishCount,
+    openJainRestaurantCount: openJainRestIds.size,
   };
 }
 
@@ -188,13 +206,38 @@ export async function searchRestaurants(
   params: SearchRestaurantsParams = {}
 ) {
   const targetCity = params.city ? resolveCity(params.city).name : user.city;
-  const userDiet = normalizeDiet(params.diet ?? user.diet);
+  const profileDiet = normalizeDiet(user.diet);
+  const requestedDiet = params.diet ? normalizeDiet(params.diet) : profileDiet;
+  const DIET_STRICTNESS: Record<string, number> = { jain: 3, veg: 2, eggetarian: 1, nonveg: 0 };
+  // Never loosen a stricter profile diet (e.g. jain user stays jain), while allowing
+  // a looser profile (e.g. nonveg) to explicitly narrow down to jain/veg when asked!
+  let userDiet =
+    (DIET_STRICTNESS[requestedDiet] ?? 0) >= (DIET_STRICTNESS[profileDiet] ?? 0)
+      ? requestedDiet
+      : profileDiet;
   const excludedAllergens = normalizeAllergens([
     ...user.allergens,
     ...(params.excludeAllergens ?? []),
   ]);
   const queryLower = normalizeFoodQuery(params.query ?? "");
-  const cuisineLower = normalizeFoodQuery(params.cuisine ?? "");
+  let cuisineLower = normalizeFoodQuery(params.cuisine ?? "");
+  const explicitNonVegOnly =
+    ["nonveg", "non-veg", "non veg"].includes(cuisineLower) ||
+    /\bnon[\s-]?veg\b/.test(queryLower);
+  // Treat diet labels mistakenly passed as `cuisine` (e.g. cuisine: "Jain" or "Veg")
+  // or inside `query` ("jain food") as strict diet filters instead of cuisine tags!
+  if (cuisineLower === "jain" || /\bjain\b/.test(queryLower)) {
+    userDiet = "jain";
+    if (cuisineLower === "jain") cuisineLower = "";
+  } else if (["veg", "vegetarian", "pure veg", "pure-veg"].includes(cuisineLower)) {
+    if ((DIET_STRICTNESS.veg ?? 2) > (DIET_STRICTNESS[userDiet] ?? 0)) userDiet = "veg";
+    cuisineLower = "";
+  } else if (["egg", "eggetarian"].includes(cuisineLower)) {
+    if ((DIET_STRICTNESS.eggetarian ?? 1) > (DIET_STRICTNESS[userDiet] ?? 0)) userDiet = "eggetarian";
+    cuisineLower = "";
+  } else if (["nonveg", "non-veg", "non veg"].includes(cuisineLower)) {
+    cuisineLower = "";
+  }
   const openOnly = params.openOnly ?? true;
   const limit = Math.max(1, Math.min(25, params.limit ?? 10));
 
@@ -269,6 +312,7 @@ export async function searchRestaurants(
       if (params.maxPrice != null && d.priceInr > params.maxPrice) return false;
       if (params.minSpice != null && d.spiceLevel < params.minSpice) return false;
       if (params.maxSpice != null && d.spiceLevel > params.maxSpice) return false;
+      if (explicitNonVegOnly && d.diet !== "nonveg") return false;
       if (
         cuisineLower &&
         !d.cuisine.toLowerCase().includes(cuisineLower) &&
