@@ -13,6 +13,9 @@ import {
 import { getDb, schema } from "../db/index.js";
 
 const PEPPER = process.env.TOKEN_PEPPER ?? "twiggy-dev-pepper-change-in-production";
+if (process.env.NODE_ENV === "production" && !process.env.TOKEN_PEPPER) {
+  console.warn("[auth] WARNING: TOKEN_PEPPER is unset in production; using dev fallback pepper.");
+}
 
 export function hashPassword(password: string): string {
   const salt = crypto.randomBytes(16).toString("hex");

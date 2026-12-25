@@ -10,7 +10,8 @@ A running, honest engineering diary of real bugs caught during live testing, roo
 
 | # | Date | Area | Issue | Status |
 |---|------|------|-------|--------|
-| 20 | 2026-12-25 | UI / Genie Tour | Fake free-text `Ask` input gave canned mismatched reply (`"what the hell"` → `"Never!..."`) | Fixed (local) |
+| 21 | 2026-12-25 | Full 50-File Audit | Group chat only tried 1 random Gemini key & lacked untrusted-chat fence; `TOKEN_PEPPER` lacked prod warning; 1 remaining `window.alert()` | Fixed (local) |
+| 20 | 2026-12-25 | UI / Genie Tour | Fake free-text `Ask` input gave canned mismatched reply (`"what the hell"` → `"Never!..."`) | Pushed & live |
 | 19 | 2026-12-25 | UI / Z-Index Layering | Genie Voice Studio popover rendered behind Explore controls after adding `.page-enter` transform | Fixed (local) |
 | 18 | 2026-12-25 | API / UI / Motion | Overflowing pink circle badge on dish hover, fake `29°C & Rainy` Mumbai weather fallback, harsh blinking location pin & flat tab switches | Fixed (local) |
 | 17 | 2026-12-24 | UI / Genie Mascot | Heavy bag (`>5` items) reused scared red `alarm` face instead of happy straining bag-carrier expression | Fixed (local) |
@@ -34,6 +35,22 @@ A running, honest engineering diary of real bugs caught during live testing, roo
 ---
 
 ## Detailed Entries
+
+### #21 — Full 50-File (19,165-Line) Static & Live Audit Polish
+- **Found:** 2026-12-25 (08:56 IST) — Day 4 morning full-codebase audit
+- **Audit Results:**
+  - `50` real source files (`19,165` lines) across `apps/api/src`, `apps/web/src`, `packages/shared/src`, `packages/evals/src`.
+  - `0` secrets, `0` `dangerouslySetInnerHTML`/`eval`/`innerHTML`, `0` raw SQL string interpolations, `0` empty `catch {}` blocks, `0` `TODO`/`FIXME`/`HACK` comments.
+  - Every `setInterval` has matching `clearInterval` / `.unref?.()` cleanup.
+  - Every API route verified for `requireAuth` (only public routes: `/api/health`, `/api/suggestions/context`, auth/eval-token, and public share-link group room routes).
+  - Live Vercel Day 4 (`0ddfbfa`) verified: `/api/health` `200 postgres`, `/images/rest_south_indian.jpg` `200`, `/api/suggestions/context?city=Mumbai` `24°C Partly Cloudy open-meteo morning`, `/mcp` unauth `401 Bearer`, all 4 `/api/eval/token` diets (`veg`, `jain`, `eggetarian`, `nonveg`) `201`.
+- **Fixes Applied (held locally for Day 5 commit spread):**
+  1. `apps/api/src/routes/groupOrders.ts`: rotate up to 3 Gemini keys on group chat failure instead of trying only 1 random key, and mark `RECENT CHAT` / user messages explicitly as untrusted data.
+  2. `apps/api/src/services/auth.ts`: log a loud warning if `TOKEN_PEPPER` is unset in production.
+  3. `apps/web/src/App.tsx`: replaced the last `alert()` in the entire codebase with `triggerGenieReaction(...)`.
+- **Status:** Fixed locally (`typecheck` & `build` verified); saved for Day 5 push.
+
+---
 
 ### #20 — Replaced Fake Free-Text Tour `Ask` Input with Honest Structured `FAQ` Accordion
 - **Found:** 2026-12-25 (00:10 IST) — user screenshot (`"what the hell"` → `"Never! Every request checks your signed keycard first."`)

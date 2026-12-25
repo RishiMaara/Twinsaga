@@ -660,7 +660,7 @@ export default function App() {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const SR = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
     if (!SR) {
-      alert("Voice input requires Chrome or Edge browser.");
+      triggerGenieReaction("Voice input works best in Chrome or Edge!", "question");
       return;
     }
     if (voiceActive && recognitionRef.current) {
