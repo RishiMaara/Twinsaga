@@ -265,6 +265,21 @@ CREATE TABLE IF NOT EXISTS ticket_messages (
   created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS ticket_messages_ticket_idx ON ticket_messages(ticket_id);
+
+CREATE TABLE IF NOT EXISTS scheduled_orders (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  restaurant_id TEXT NOT NULL,
+  restaurant_name TEXT NOT NULL,
+  items JSONB NOT NULL DEFAULT '[]'::jsonb,
+  total_inr DOUBLE PRECISION NOT NULL,
+  address_text TEXT NOT NULL,
+  scheduled_for TIMESTAMPTZ NOT NULL,
+  note TEXT,
+  status TEXT NOT NULL DEFAULT 'SCHEDULED',
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS scheduled_orders_user_idx ON scheduled_orders(user_id);
 `;
 
 export function getDbMode() {

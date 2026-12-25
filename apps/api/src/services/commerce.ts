@@ -17,7 +17,7 @@ import {
   type UserProfile,
 } from "@twiggy/shared";
 import { getDb, schema } from "../db/index.js";
-import { orderEventBus, syncOrderLifecycle } from "./orderEvents.js";
+import { computeExpectedOrderStage, orderEventBus, syncOrderLifecycle } from "./orderEvents.js";
 import { creditWalletIdempotent, getOrderSupportContacts } from "./support.js";
 
 function computeCartHash(
@@ -1333,16 +1333,11 @@ export async function trackOrder(user: UserProfile, orderId: string) {
   if (refreshedRows.length > 0) order = refreshedRows[0];
 
   const status = order.status as OrderStatus;
+  const schedule = computeExpectedOrderStage(order.placedAt, order.etaMin);
   const etaRemaining =
     status === "DELIVERED" || status === "CANCELLED"
       ? 0
-      : status === "OUT_FOR_DELIVERY"
-        ? Math.max(4, Math.round(order.etaMin * 0.25))
-        : status === "PREPARING"
-          ? Math.max(10, Math.round(order.etaMin * 0.6))
-          : status === "ACCEPTED"
-            ? Math.max(14, Math.round(order.etaMin * 0.85))
-            : order.etaMin;
+      : schedule.etaMinRemaining;
 
   const contacts = getOrderSupportContacts(order.id, order.restaurantName);
   const elapsedMin = Math.floor((Date.now() - new Date(order.placedAt).getTime()) / 60000);
@@ -1362,6 +1357,8 @@ export async function trackOrder(user: UserProfile, orderId: string) {
     totalInr: order.totalInr,
     etaMin: order.etaMin,
     etaMinRemaining: etaRemaining,
+    stageDurationMin: schedule.stageDurationMin,
+    stageSchedule: schedule.stageSchedule,
     isOverdue,
     elapsedMin,
     ...contacts,

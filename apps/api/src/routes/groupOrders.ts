@@ -720,6 +720,208 @@ router.post("/:code/chat", async (req, res, next) => {
   }
 });
 
+const AVATAR_COMPLIMENTS: Record<
+  string,
+  { mood: string; self: string[]; others: string[] }
+> = {
+  adventurer_peach: {
+    mood: "celebrate",
+    self: [
+      "You look amazing as **Chef**! Ready to rule the menu.",
+      "Yes Chef! That look screams five-star foodie.",
+      "Chef mode unlocked — you're serving serious style!",
+    ],
+    others: [
+      "{name} made a choice — **Chef** vibes unlocked!",
+      "{name} just picked **Chef**! Watch them order like a pro.",
+      "Heads up! {name} stepped into the kitchen as **Chef**.",
+    ],
+  },
+  adventurer_rose: {
+    mood: "spicy",
+    self: [
+      "Whoa, you look fire as **Spice**! Bring on the mirchi!",
+      "Bold pick! **Spice** suits your fearless energy.",
+      "Hot choice! You're officially the spice boss today.",
+    ],
+    others: [
+      "{name} chose **Spice** — expect fiery dishes in the bag!",
+      "Watch out! {name} just rocked the **Spice** avatar.",
+      "{name} picked **Spice**! Who's matching their heat level?",
+    ],
+  },
+  big_smile: {
+    mood: "delicious",
+    self: [
+      "You look amazing as **Foodie**! Total snack icon.",
+      "Certified foodie energy! You're making me hungry too.",
+      "Oh nice — **Foodie** fits you like biryani fits Sunday!",
+    ],
+    others: [
+      "{name} picked **Foodie** — certified feast leader!",
+      "{name} made a delicious choice with **Foodie**!",
+      "Look at {name} rocking the **Foodie** avatar!",
+    ],
+  },
+  lorelei: {
+    mood: "greeting",
+    self: [
+      "You look so bright as **Sunny**! Pure good vibes.",
+      "Golden energy! **Sunny** makes this table feel warmer.",
+      "Love the glow — you look awesome as **Sunny**!",
+    ],
+    others: [
+      "{name} chose **Sunny** — instant good vibes at the table!",
+      "{name} brightened the room with **Sunny**!",
+      "Say hi to {name}, now glowing as **Sunny**!",
+    ],
+  },
+  micah: {
+    mood: "delicious",
+    self: [
+      "Cozy perfection! You look awesome as **Chai**.",
+      "**Chai** vibes unlocked — warm, chill & unforgettable!",
+      "You look amazing as **Chai**! Samosa next?",
+    ],
+    others: [
+      "{name} picked **Chai** — cozy vibes coming right up!",
+      "{name} just chose **Chai**! Someone order snacks.",
+      "Easygoing pick! {name} is rocking **Chai**.",
+    ],
+  },
+  bottts: {
+    mood: "laugh",
+    self: [
+      "Twinsies!! You look amazing in my **Genie** look!",
+      "Whoa, stealing my magic drip? I totally approve!",
+      "Two Genies at one table — wishes doubled!",
+    ],
+    others: [
+      "{name} picked **Genie** — we have a magic twin in the room!",
+      "Haha! {name} chose the **Genie** avatar to rival me!",
+      "{name} just unlocked magic mode as **Genie**!",
+    ],
+  },
+  avataaars: {
+    mood: "shield",
+    self: [
+      "Too cool! You look amazing with those **Cool** shades.",
+      "Effortless main-character energy — **Cool** suits you!",
+      "Smooth pick! Nobody orders cooler than you.",
+    ],
+    others: [
+      "{name} chose **Cool** — effortlessly stylish!",
+      "{name} put on the shades and picked **Cool**!",
+      "Look who just entered in style: {name} as **Cool**!",
+    ],
+  },
+  pixel: {
+    mood: "celebrate",
+    self: [
+      "Press Start! You look legendary as **Pixel**.",
+      "Retro gamer charm — **Pixel** fits you awesome!",
+      "Achievement unlocked: looking great as **Pixel**!",
+    ],
+    others: [
+      "{name} spawned in as **Pixel** — retro legend!",
+      "{name} picked **Pixel**! +100 hunger points.",
+      "Player {name} selected the **Pixel** avatar!",
+    ],
+  },
+  yum: {
+    mood: "delicious",
+    self: [
+      "You look adorable as **Yum**! Snack attack energy.",
+      "Pure joy! **Yum** is literally everyone's mood right now.",
+      "Amazing pick — **Yum** says feast time is NOW!",
+    ],
+    others: [
+      "{name} picked **Yum** — clearly ready to eat!",
+      "{name} chose **Yum**! Someone pass the menu fast.",
+      "Mood check: {name} just became **Yum**!",
+    ],
+  },
+  vibe: {
+    mood: "laugh",
+    self: [
+      "Immaculate aura! You look amazing as **Vibe**.",
+      "**Vibe** check: 100/10! Best look at the table.",
+      "Love it! You're bringing pure **Vibe** today.",
+    ],
+    others: [
+      "{name} passed the vibe check with **Vibe**!",
+      "{name} just picked **Vibe** — immaculate energy.",
+      "{name} made a choice: **Vibe** mode ON!",
+    ],
+  },
+};
+
+let avatarAnnounceSeq = 0;
+
+// Broadcast a live simultaneous avatar-selection reaction to Group Chat (personalized "you" vs "friends" wording!)
+router.post("/:code/avatar-event", async (req, res, next) => {
+  try {
+    const body = z
+      .object({
+        participantName: z.string().min(1).max(60),
+        avatarId: z.string().min(1).max(40),
+        avatarLabel: z.string().min(1).max(40).optional(),
+      })
+      .parse(req.body);
+
+    const cleanName = body.participantName.trim();
+    if (!cleanName || cleanName.toLowerCase() === "guest") {
+      res.status(400).json({ error: "Participant name required." });
+      return;
+    }
+
+    const room = await loadGroupRoom(String(req.params.code));
+    const db = getDb();
+    const label = body.avatarLabel?.trim() || body.avatarId;
+    const pack = AVATAR_COMPLIMENTS[body.avatarId] ?? {
+      mood: "celebrate",
+      self: [`You look amazing as **${label}**!`],
+      others: [`${cleanName} made a choice — **${label}**!`],
+    };
+    const pickIdx = avatarAnnounceSeq++;
+    const selfLine = pack.self[pickIdx % pack.self.length];
+    const othersLine = pack.others[pickIdx % pack.others.length].replace(/\{name\}/g, cleanName);
+
+    const now = new Date();
+    const row = {
+      id: `gcm_${crypto.randomBytes(6).toString("hex")}`,
+      groupOrderId: room.id,
+      senderRole: "GENIE_AVATAR",
+      senderName: cleanName,
+      avatarId: body.avatarId,
+      mood: pack.mood,
+      body: JSON.stringify({
+        actorName: cleanName,
+        avatarId: body.avatarId,
+        avatarLabel: label,
+        selfLine,
+        othersLine,
+      }),
+      createdAt: now,
+    };
+    await db.insert(schema.groupChatMessages).values(row);
+
+    const payload = {
+      id: row.id,
+      senderRole: row.senderRole,
+      senderName: row.senderName,
+      avatarId: row.avatarId,
+      mood: row.mood,
+      body: row.body,
+      createdAt: now.toISOString(),
+    };
+    broadcastGroupChat(room.code, payload);
+    res.status(201).json({ event: payload });
+  } catch (err) {
+    next(err);
+  }
+});
+
 // Host imports combined group items into their cart & creates a preview_order confirmation_id
 router.post("/:code/preview", requireAuth, async (req: AuthedRequest, res, next) => {
   try {

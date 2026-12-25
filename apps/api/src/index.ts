@@ -578,6 +578,122 @@ app.get("/api/orders", requireAuth, async (req: AuthedRequest, res, next) => {
   }
 });
 
+// Scheduled Orders (registered BEFORE /api/orders/:id so "scheduled" is never parsed as an order ID!)
+app.get("/api/orders/scheduled", requireAuth, async (req: AuthedRequest, res, next) => {
+  try {
+    const db = getDb();
+    const rows = await db
+      .select()
+      .from(schema.scheduledOrders)
+      .where(and(eq(schema.scheduledOrders.userId, req.user!.id), eq(schema.scheduledOrders.status, "SCHEDULED")))
+      .orderBy(asc(schema.scheduledOrders.scheduledFor));
+    res.json({
+      scheduled: rows.map((r) => ({
+        id: r.id,
+        restaurantId: r.restaurantId,
+        restaurantName: r.restaurantName,
+        items: r.items,
+        totalInr: r.totalInr,
+        addressText: r.addressText,
+        scheduledFor: r.scheduledFor.toISOString(),
+        note: r.note,
+        status: r.status,
+        createdAt: r.createdAt.toISOString(),
+      })),
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+app.post("/api/orders/schedule", requireAuth, async (req: AuthedRequest, res, next) => {
+  try {
+    const body = z
+      .object({
+        scheduledFor: z.string().min(1),
+        note: z.string().max(240).optional(),
+        clearCart: z.boolean().optional().default(true),
+      })
+      .parse(req.body);
+
+    const when = new Date(body.scheduledFor);
+    if (Number.isNaN(when.getTime()) || when.getTime() < Date.now() + 60_000) {
+      throw new TwiggyError(ErrorCodes.VALIDATION_ERROR, "Please pick a scheduled time at least 1 minute in the future.", 400);
+    }
+    const cartState = await viewCart(req.user!);
+    if (cartState.isEmpty || !cartState.restaurant) {
+      throw new TwiggyError(ErrorCodes.CART_EMPTY, "Your bag is empty — add safe dishes before scheduling!", 400);
+    }
+    const unsafe = cartState.items.find((i) => !i.safeForUser);
+    if (unsafe) {
+      throw new TwiggyError(ErrorCodes.ALLERGEN_VIOLATION, `Cannot schedule unsafe item: ${unsafe.name}.`, 400);
+    }
+
+    const db = getDb();
+    const id = `sch_${crypto.randomBytes(6).toString("hex")}`;
+    const [created] = await db
+      .insert(schema.scheduledOrders)
+      .values({
+        id,
+        userId: req.user!.id,
+        restaurantId: cartState.restaurant.id,
+        restaurantName: cartState.restaurant.name,
+        items: cartState.items.map((it) => ({
+          dishId: it.dishId,
+          name: it.name,
+          quantity: it.quantity,
+          unitPriceInr: it.unitPriceInr,
+          lineTotalInr: it.lineTotalInr,
+        })),
+        totalInr: cartState.totalInr,
+        addressText: req.user!.addressText,
+        scheduledFor: when,
+        note: body.note?.trim() || null,
+        status: "SCHEDULED",
+      })
+      .returning();
+
+    if (body.clearCart) {
+      await clearCart(req.user!);
+    }
+
+    res.status(201).json({
+      scheduled: {
+        id: created.id,
+        restaurantId: created.restaurantId,
+        restaurantName: created.restaurantName,
+        items: created.items,
+        totalInr: created.totalInr,
+        addressText: created.addressText,
+        scheduledFor: created.scheduledFor.toISOString(),
+        note: created.note,
+        status: created.status,
+        createdAt: created.createdAt.toISOString(),
+      },
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+app.delete("/api/orders/scheduled/:id", requireAuth, async (req: AuthedRequest, res, next) => {
+  try {
+    const db = getDb();
+    const id = String(req.params.id);
+    const updated = await db
+      .update(schema.scheduledOrders)
+      .set({ status: "CANCELLED" })
+      .where(and(eq(schema.scheduledOrders.id, id), eq(schema.scheduledOrders.userId, req.user!.id)))
+      .returning();
+    if (updated.length === 0) {
+      throw new TwiggyError(ErrorCodes.NOT_FOUND, "Scheduled order not found.", 404);
+    }
+    res.json({ cancelled: true, id });
+  } catch (err) {
+    next(err);
+  }
+});
+
 app.get("/api/orders/:id", requireAuth, async (req: AuthedRequest, res, next) => {
   try {
     res.json(await trackOrder(req.user!, String(req.params.id)));

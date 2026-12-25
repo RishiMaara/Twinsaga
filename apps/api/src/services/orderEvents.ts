@@ -37,8 +37,82 @@ export function isOrderSimEnabled(): boolean {
   return (process.env.ORDER_SIM_ENABLED ?? "true").toLowerCase() !== "false";
 }
 
-export function getOrderSimIntervalMs(): number {
-  return Math.max(4000, Number(process.env.ORDER_SIM_INTERVAL_MS ?? 15000) || 15000);
+/**
+ * Returns the explicit override interval ONLY if ORDER_SIM_INTERVAL_MS env var is set
+ * (e.g. for fast automated chaos/realtime tests). Otherwise returns null so orders
+ * split their REAL promised `etaMin` evenly into 5 exact stages!
+ */
+export function getOrderSimOverrideMs(): number | null {
+  const raw = process.env.ORDER_SIM_INTERVAL_MS;
+  if (!raw || !raw.trim()) return null;
+  const parsed = Number(raw);
+  return Number.isFinite(parsed) && parsed > 0 ? Math.max(4000, parsed) : null;
+}
+
+export function getOrderSimIntervalMs(etaMin?: number): number {
+  const override = getOrderSimOverrideMs();
+  if (override !== null) return override;
+  const realEta = Math.max(5, Number(etaMin) || 35);
+  return Math.round((realEta * 60_000) / 5);
+}
+
+/**
+ * Exact 5-split stage schedule derived straight from `placedAt` and real `etaMin`:
+ * - 0/5 -> 1/5 : PLACED
+ * - 1/5 -> 2/5 : ACCEPTED
+ * - 2/5 -> 3/5 : PREPARING
+ * - 3/5 -> 5/5 : OUT_FOR_DELIVERY (On the way — stays active until full ETA!)
+ * - >= 5/5     : DELIVERED (strictly when promised ETA arrives, never early!)
+ */
+export function computeExpectedOrderStage(
+  placedAt: Date | string,
+  etaMin: number,
+  nowMs = Date.now()
+): {
+  status: OrderStatus;
+  etaMinRemaining: number;
+  stageDurationMin: number;
+  stageSchedule: Array<{ status: OrderStatus; atMin: number; atIso: string }>;
+} {
+  const placedMs = new Date(placedAt).getTime();
+  const safeEta = Math.max(5, Number(etaMin) || 35);
+  const overrideMs = getOrderSimOverrideMs();
+  const stepMs = overrideMs !== null ? overrideMs : (safeEta * 60_000) / 5;
+  const elapsedMs = Math.max(0, nowMs - (Number.isFinite(placedMs) ? placedMs : nowMs));
+  const stepIndex = Math.floor(elapsedMs / stepMs);
+
+  let status: OrderStatus;
+  if (overrideMs !== null) {
+    status = ORDER_PROGRESSION[Math.min(ORDER_PROGRESSION.length - 1, Math.max(0, stepIndex))];
+  } else if (stepIndex >= 5) {
+    status = "DELIVERED";
+  } else if (stepIndex >= 3) {
+    status = "OUT_FOR_DELIVERY";
+  } else if (stepIndex === 2) {
+    status = "PREPARING";
+  } else if (stepIndex === 1) {
+    status = "ACCEPTED";
+  } else {
+    status = "PLACED";
+  }
+
+  const totalDurationMs = overrideMs !== null ? overrideMs * 4 : safeEta * 60_000;
+  const etaMinRemaining =
+    status === "DELIVERED"
+      ? 0
+      : Math.max(1, Math.ceil(Math.max(0, totalDurationMs - elapsedMs) / 60_000));
+
+  const stageDurationMin = Math.round((safeEta / 5) * 10) / 10;
+  const baseMs = Number.isFinite(placedMs) ? placedMs : nowMs;
+  const stageSchedule: Array<{ status: OrderStatus; atMin: number; atIso: string }> = [
+    { status: "PLACED", atMin: 0, atIso: new Date(baseMs).toISOString() },
+    { status: "ACCEPTED", atMin: Math.round(safeEta * 0.2), atIso: new Date(baseMs + stepMs * 1).toISOString() },
+    { status: "PREPARING", atMin: Math.round(safeEta * 0.4), atIso: new Date(baseMs + stepMs * 2).toISOString() },
+    { status: "OUT_FOR_DELIVERY", atMin: Math.round(safeEta * 0.6), atIso: new Date(baseMs + stepMs * 3).toISOString() },
+    { status: "DELIVERED", atMin: safeEta, atIso: new Date(baseMs + stepMs * (overrideMs !== null ? 4 : 5)).toISOString() },
+  ];
+
+  return { status, etaMinRemaining, stageDurationMin, stageSchedule };
 }
 
 export async function advanceOrderStatus(
@@ -75,15 +149,25 @@ export async function advanceOrderStatus(
   }
 
   const now = eventTime ?? new Date();
-  const etaFraction =
-    nextStatus === "ACCEPTED"
-      ? 0.85
-      : nextStatus === "PREPARING"
-        ? 0.6
-        : nextStatus === "OUT_FOR_DELIVERY"
-          ? 0.25
-          : 0;
-  const etaMinRemaining = Math.round(order.etaMin * etaFraction);
+  const computed = computeExpectedOrderStage(order.placedAt, order.etaMin, now.getTime());
+  const etaMinRemaining =
+    nextStatus === "DELIVERED" || nextStatus === "CANCELLED"
+      ? 0
+      : targetStatus
+        ? computed.etaMinRemaining
+        : Math.max(
+            0,
+            Math.round(
+              order.etaMin *
+                (nextStatus === "ACCEPTED"
+                  ? 0.8
+                  : nextStatus === "PREPARING"
+                    ? 0.6
+                    : nextStatus === "OUT_FOR_DELIVERY"
+                      ? 0.4
+                      : 1)
+            )
+          );
   const message = STATUS_MESSAGES[nextStatus] ?? `Status updated to ${nextStatus}`;
 
   const updated = await db
@@ -126,6 +210,7 @@ export async function syncOrderLifecycle(order: {
   id: string;
   status: string;
   placedAt: Date | string;
+  etaMin?: number;
 }): Promise<OrderStatus> {
   let current = order.status as OrderStatus;
   if (!isOrderSimEnabled() || current === "DELIVERED" || current === "CANCELLED") {
@@ -140,12 +225,12 @@ export async function syncOrderLifecycle(order: {
   const placedAtMs = new Date(order.placedAt).getTime();
   if (!Number.isFinite(placedAtMs)) return current;
 
-  const intervalMs = getOrderSimIntervalMs();
+  const etaMin = Number(order.etaMin) || 35;
+  const overrideMs = getOrderSimOverrideMs();
+  const intervalMs = getOrderSimIntervalMs(etaMin);
   const nowMs = Date.now();
-  const targetIdx = Math.min(
-    ORDER_PROGRESSION.length - 1,
-    Math.max(0, Math.floor((nowMs - placedAtMs) / intervalMs))
-  );
+  const expected = computeExpectedOrderStage(order.placedAt, etaMin, nowMs);
+  const targetIdx = ORDER_PROGRESSION.indexOf(expected.status);
 
   if (targetIdx <= currentIdx) return current;
 
@@ -154,7 +239,8 @@ export async function syncOrderLifecycle(order: {
     if (currIdx < 0 || currIdx >= targetIdx) break;
     const nextIdx = currIdx + 1;
     const nextStatus = ORDER_PROGRESSION[nextIdx];
-    const stageTime = new Date(Math.min(nowMs, placedAtMs + nextIdx * intervalMs));
+    const stageMultiplier = overrideMs !== null ? nextIdx : nextStatus === "DELIVERED" ? 5 : nextIdx;
+    const stageTime = new Date(Math.min(nowMs, placedAtMs + stageMultiplier * intervalMs));
     const ev = await advanceOrderStatus(order.id, nextStatus, stageTime);
     if (ev) {
       current = ev.status;
@@ -181,7 +267,7 @@ export function startOrderSimulator() {
   if (simTimer) return;
   if (!isOrderSimEnabled()) return;
 
-  const intervalMs = getOrderSimIntervalMs();
+  const pollMs = getOrderSimOverrideMs() ? Math.min(getOrderSimOverrideMs()!, 5000) : 15000;
 
   simTimer = setInterval(async () => {
     try {
@@ -190,7 +276,8 @@ export function startOrderSimulator() {
         .select({
           id: schema.orders.id,
           status: schema.orders.status,
-          updatedAt: schema.orders.updatedAt,
+          placedAt: schema.orders.placedAt,
+          etaMin: schema.orders.etaMin,
         })
         .from(schema.orders)
         .where(
@@ -202,17 +289,13 @@ export function startOrderSimulator() {
           ])
         );
 
-      const now = Date.now();
       for (const order of activeOrders) {
-        const elapsed = now - new Date(order.updatedAt).getTime();
-        if (elapsed >= intervalMs) {
-          await advanceOrderStatus(order.id);
-        }
+        await syncOrderLifecycle(order);
       }
     } catch {
       // Keep simulator resilient across transient DB/shutdown events
     }
-  }, Math.min(intervalMs, 5000));
+  }, pollMs);
 
   simTimer.unref?.();
 }

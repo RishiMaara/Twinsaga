@@ -302,3 +302,22 @@ export const ticketMessages = pgTable("ticket_messages", {
   photos: jsonb("photos").$type<Array<{ name: string; dataUrl: string }>>().notNull().default([]),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
 });
+
+export const scheduledOrders = pgTable("scheduled_orders", {
+  id: text("id").primaryKey(),
+  userId: text("user_id")
+    .notNull()
+    .references(() => users.id, { onDelete: "cascade" }),
+  restaurantId: text("restaurant_id").notNull(),
+  restaurantName: text("restaurant_name").notNull(),
+  items: jsonb("items")
+    .$type<Array<{ dishId: string; name: string; quantity: number; unitPriceInr: number; lineTotalInr: number }>>()
+    .notNull()
+    .default([]),
+  totalInr: doublePrecision("total_inr").notNull(),
+  addressText: text("address_text").notNull(),
+  scheduledFor: timestamp("scheduled_for", { withTimezone: true }).notNull(),
+  note: text("note"),
+  status: text("status").notNull().default("SCHEDULED"), // SCHEDULED | CANCELLED
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+});
