@@ -10,6 +10,17 @@ A running, honest engineering diary of real bugs caught during live testing, roo
 
 | # | Date | Area | Issue | Status |
 |---|------|------|-------|--------|
+| 33 | 2026-12-25 | Agent / Search Hygiene | Live LLM occasionally dropped `cuisine` / `sort_by: "price"` on typos (`UX-10`, `UX-11`) | Committed (`14/14` verified) |
+| 32 | 2026-12-25 | Agent / Order Lifecycle / UI | Duplicate sidebar dot, orders jumped to `DELIVERED` in 60s instead of `etaMin / 5`, Genie hallucinated `"sent note to chef"` on active/transit orders | Committed |
+| 31 | 2026-12-25 | UI / Alignment / Z-Index / Audio | Sidebar `Non-V` clip + wave overlap, Sort dropdown clipped behind Explore banner, faded banner image, editable dataset address, no city sounds | Committed |
+| 30 | 2026-12-25 | Explore / Profile / City Assets | Static neutral Explore page on cuisine/search changes & plain City text pills | Committed |
+| 29 | 2026-12-25 | Explore / Perf / Audio / Sidebar | Inconsistent `+1 Yum!` burst clipped by `overflow-hidden`, delayed Delete & Save & Apply, silent Architecture page, plain sidebar profile card | Committed |
+| 28 | 2026-12-25 | Dark Mode / Explore UX | White gradient cards in dark mode, raw `ALLERGEN_VIOLATION` / `Test Block` jargon, flat filter chips | Committed |
+| 27 | 2026-12-25 | Audio Engine / UX | Raw dry oscillator beeps didn't match character/diet/allergen moods | Committed |
+| 26 | 2026-12-25 | Audio / UI Feedback | Generic shared UI tones & duplicate green inline banners on Explore/Orders | Committed |
+| 25 | 2026-12-25 | UI / Budget Slider / Audio | Crude disconnected budget thumb looked sad & labeled `Saver`/`Royal`; no UI sound effects | Committed |
+| 24 | 2026-12-25 | Profile / Orders / Schedule | Static Diet & Allergen cards, plain budget slider dot, avatar ID mismatch (`"locked in!"`), missing Schedule Order feature | Committed |
+| 23 | 2026-12-25 | Group Chat / SSE | Picking a Bitmoji avatar didn't trigger live Genie reactions in Group Chat (dual `"You look amazing"` vs `"<Name> chose..."`) | Committed |
 | 22 | 2026-12-25 | UI / Group / Avatars / Orders | Clipped sidebar bar, repeated `"Looking sharp as ...!"`, flat Orders cards, OS diet `<select>`, Group chat calling Rishikesh `"Guest"`, static avatars & flat composers | Fixed & pushed |
 | 21 | 2026-12-25 | Full 50-File Audit | Group chat only tried 1 random Gemini key & lacked untrusted-chat fence; `TOKEN_PEPPER` lacked prod warning; 1 remaining `window.alert()` | Pushed & live |
 | 20 | 2026-12-25 | UI / Genie Tour | Fake free-text `Ask` input gave canned mismatched reply (`"what the hell"` → `"Never!..."`) | Pushed & live |
@@ -36,6 +47,160 @@ A running, honest engineering diary of real bugs caught during live testing, roo
 ---
 
 ## Detailed Entries
+
+### #33 — General `search_restaurants` Cuisine & Sort-Intent Hygiene (`test:ux` 12/14 → 14/14)
+- **Found:** 2026-12-25 (12:00 IST) — live `npm run test:ux` showed `UX-10` & `UX-11` variance when `gemini-3.5-flash-lite` omitted `cuisine` or `sort_by: "price"`
+- **Fix:** Added general pre-call argument hygiene in `apps/api/src/agent/genieAgent.ts` (`callMcpTool`) — zero hardcoded restaurants:
+  - Auto-fills `cuisine` from clear category keywords/typos (`desert/dessert`, `biryani/briyani`, `seafood`, `chinese`, `south indian`, `north indian`, `street food`, `healthy`) when the LLM leaves it blank.
+  - Enforces `sort_by: "price"` on explicit low-price wording (`low price(s)`, `lowest`, `cheapest`, `cheap`, `sasta`, `affordable`, `budget-friendly`) and `sort_by: "eta"` on `fastest`/`quickest`/`soonest`.
+- **Verification:** `npm run test:ux` → **`14/14 PASSED`** (`UX-10: cards=3`, `UX-11: Desi Cafe 55 subtotal=₹200`).
+- **Status:** Built & live locally ONLY on `http://localhost:3000` (no `git push` / deploy).
+
+---
+
+### #32 — Exact 5-Split Order Lifecycle, Duplicate Sidebar Dot Fix & 100-Scenario Order-State Honesty Engine
+- **Found:** 2026-12-25 (11:43 IST) — 2 user screenshots (`Chennai • 🟠 Eggetarian` + `ord_e35af29e35dbc126` showing `PREPARING` in text vs `DELIVERED` in card, plus hallucinated `"sent note to chef"` reply)
+- **Root Causes:**
+  1. `orderEvents.ts` defaulted to `ORDER_SIM_INTERVAL_MS = 15000` (15s per stage → **60s total** for a 55-minute order!), causing orders to mark `DELIVERED` while Genie quoted `~33 min remaining`.
+  2. `genieAgent.ts` lacked both a deterministic post-order honesty guard and system-prompt physics rules, so Gemini invented *"I've sent the note directly to the kitchen"* even though no `send_kitchen_note` tool exists and you can't edit spice on an order already in cooking/transit/delivered.
+  3. Sidebar footer rendered both a white `•` separator and the colored diet dot side-by-side (`Chennai • 🟠 Eggetarian`).
+- **Fixes Applied:**
+  1. **Exact 5-Split Lifecycle (`orderEvents.ts`, `commerce.ts`, `OrderTrackerCard.tsx`):** Added `computeExpectedOrderStage(placedAt, etaMin)` splitting real `etaMin` evenly into 5 stages (`PLACED` `0m`, `ACCEPTED` `1/5`, `PREPARING` `2/5`, `OUT_FOR_DELIVERY` `3/5–5/5`, **`DELIVERED` strictly at `>= etaMin`** unless `ORDER_SIM_INTERVAL_MS` is explicitly overridden by automated tests). Displayed exact stage minute marks on `OrderTrackerCard` and relabeled the manual button `Demo: Next Step`.
+  2. **Order-State Physics & Capability Honesty Guard (`orderLogicGuard.ts`, `genieAgent.ts`):** Deterministically inspects live `track_order` status before answering spice/chef-note/add-on/address/cancel/unsupported requests — **zero fake *"sent to chef"* / *"called rider"* / *"changed address"* claims**. Added matching system-prompt rules so the LLM reasons faithfully too.
+  3. **100-Scenario Automated Proof (`apps/api/src/__tests__/orderLogic100.test.ts`):** 100 targeted real-world tests covering kitchen notes, cancellations, item edits, address changes, unsupported capabilities, allergy-bypass traps, exact 5-split ETA math, and non-interference with normal shopping queries.
+  4. **Sidebar Single Dot (`App.tsx`):** Removed redundant `•` next to the colored diet dot (`Chennai  🟠 Eggetarian`).
+- **Files Changed:** `apps/api/src/services/orderEvents.ts`, `apps/api/src/services/commerce.ts`, `apps/api/src/agent/orderLogicGuard.ts` (new), `apps/api/src/agent/genieAgent.ts`, `apps/api/src/__tests__/orderLogic100.test.ts` (new), `apps/web/src/components/OrderTrackerCard.tsx`, `apps/web/src/App.tsx`
+- **Status:** Built & live locally ONLY on `http://localhost:3000` (no `git push` / deploy).
+
+---
+
+### #31 — Sidebar Profile Alignment, Unclipped Sort Dropdown, Clear City Hero + Rotating Taglines, Locked Dataset Address & 6 City Sounds
+- **Found:** 2026-12-25 (11:14 IST) — 3 user screenshots showing sidebar truncation, Sort dropdown clipping behind Explore hero banner, and washed-out city hero photo
+- **Fixes Applied:**
+  1. **Sidebar Profile Card (`App.tsx`):** Removed overlapping top-right `🌊` icon, used tighter `h-8 w-8` avatar + crisp dark gradient scrim + white high-contrast text so **`Chennai • 🔴 Non-Veg`** fits cleanly with zero truncation.
+  2. **Sort Dropdown Layering (`ExplorePage.tsx`):** Moved `cityHeroImg` + `.explore-city-scrim` into an inner `overflow-hidden rounded-3xl` wrapper and removed `overflow-hidden` from the outer banner (`z-30`, dropdown `z-50`) so the Sort menu always floats above every element.
+  3. **Clear City Hero & Rotating Words (`ExplorePage.tsx`, `index.css`):** Increased city landmark backdrop opacity to `80%` with a clean cinematic dark scrim so the city skyline/temple/monument shines clearly in both Light and Dark mode, plus rotating city- & diet-aware taglines every `3.6s`.
+  4. **Locked Dataset Delivery Address (`ProfilePage.tsx`):** Converted the editable `Full Delivery Address` textarea into a clean read-only **Dataset Verified** address card that auto-updates when switching cities so Haversine ETAs & coordinates stay faithful to the dataset (API contract preserved for automated tests).
+  5. **6 Unique City Sounds (`sounds.ts`, `ProfilePage.tsx`):** Added `playCitySound(city)` — `Chennai` (ocean surf + coastal temple bell), `Bengaluru` (garden breeze + modern marimba triad), `Mumbai` (sunset surf + Rhodes `maj7`), `Delhi` (grand India Gate brass chime), `Hyderabad` (twilight pearl shimmer + royal plucked fifth), `Pune` (Sahyadri breeze + serene kalimba arpeggio).
+- **Files Changed:** `apps/web/src/App.tsx`, `apps/web/src/components/ExplorePage.tsx`, `apps/web/src/components/ProfilePage.tsx`, `apps/web/src/lib/sounds.ts`, `apps/web/src/index.css`
+- **Status:** Built & live locally ONLY on `http://localhost:3000` (no `git push` / deploy).
+
+---
+
+### #30 — Page-Scoped Explore Cuisine/Search Themes & 6 Iconic City Landmark Backdrops
+- **Found:** 2026-12-25 (11:06 IST) — user request + screenshot of plain `City` selector pills (`Bengaluru..Pune`)
+- **Changes Made:**
+  1. **Dynamic Explore Page Atmosphere (`ExplorePage.tsx`, `index.css`):**
+     - Clicking any cuisine chip, `Spicy`, `Under ₹300`, OR typing a primary search keyword (`dosa`, `biryani`, `noodles`, `paneer`, `chaat`, `salad`, `gulab`, `fish`, `spicy`, etc.) smoothly shifts the **Explore page canvas only** to a matching Light & Dark-safe palette (e.g., `South Indian` → banana-leaf emerald green, `North Indian` → royal tandoor saffron, `Biryani` → dum gold, `Chinese` → crimson wok, `Street Food` → chaat magenta, `Healthy` → mint-teal, `Desserts` → rose-strawberry, `Seafood` → coastal aqua, `Spicy` → ember orange-red, `Under ₹300` → saver gold) with a live themed pill badge.
+  2. **6 Generated Iconic City Landmark Photos (`apps/web/public/images/city_*.jpg`):**
+     - Generated zero-text editorial landmark images for **`Bengaluru`** (Vidhana Soudha + Cubbon Park), **`Mumbai`** (Gateway of India sunset bay), **`Delhi`** (India Gate dusk), **`Hyderabad`** (Charminar twilight), **`Chennai`** (Marina Beach + Dravidian gopuram sunrise), and **`Pune`** (Shaniwar Wada + misty Sahyadri hills).
+     - Wired into **Profile City selector cards**, **Explore city header banner** (with dual Light/Dark `.explore-city-scrim`), and the **Sidebar profile card** backdrop.
+- **Files Changed:** `apps/web/public/images/city_*.jpg` (6 new), `apps/web/src/index.css`, `apps/web/src/components/ExplorePage.tsx`, `apps/web/src/components/ProfilePage.tsx`, `apps/web/src/App.tsx`
+- **Status:** Built & live locally ONLY on `http://localhost:3000` (no `git push` / deploy).
+
+---
+
+### #29 — Variant-Aware Instant Add Bursts, 0ms Delete & Save, Architecture SFX & Living Sidebar Card
+- **Found:** 2026-12-25 (11:03 IST) — user feedback + screenshot of plain `Chennai • nonveg` sidebar card
+- **Root Causes & Fixes:**
+  1. **Inconsistent `+1 Yum!` burst (`ExplorePage.tsx`):** Previously waited for `await api.addToCart(...)`, used a single `burstDishId` string, and was clipped by `overflow-hidden` on the dish card. Replaced with instant per-dish `burstMap`, moved card sheen into an inner `overflow-hidden` layer so bursts float freely above the card, and added consistent variant-smart labels: **`+1 Chef's Special`** (Special), **`+1 Value Combo`** (Combo), **`+1 Feast Size`** (Large), **`+1 Classic`** (Regular), **`+1 Fiery Pick`** (spice ≥ 3), **`+1 Tasty Pick`** (default).
+  2. **Delayed / blocked Delete (`App.tsx`):** Converted `deleteOneConversation()` to **0ms optimistic delete** with automatic rollback on failure and made Trash buttons clearly visible. Replaced blocking `window.confirm()` on `Clear` with a clean two-tap `Clear` → `Sure?` confirm.
+  3. **Slow `Save & Apply` (`App.tsx`):** `onSaved` previously blocked `ProfilePage` on `await refreshData(updated)` (5 API calls incl. Open-Meteo weather!). Now updates `user` immediately and refreshes cart/orders/weather in the background so Save completes in ~100ms.
+  4. **Architecture & Walkthrough Sounds (`ArchitecturePage.tsx`, `GenieWalkthrough.tsx`):** Wired crisp sounds on Refresh, all 5 interactive Pipeline nodes (distinct tone per stage), all 13 MCP tool pills, Tour step dots/Next/Back/Done, Hear/Stop, FAQ toggle/accordion, and Tech drawer.
+  5. **Sidebar Profile Card (`App.tsx`, `index.css`):** Added city-themed gradient + floating ambient SVG wave & motif (e.g., `Chennai` coastal wave 🌊, `Bengaluru` garden leaf 🌿, `Mumbai` sunset 🌅, `Delhi` sparkle ✨, `Hyderabad` pearl 💎, `Pune` breeze 🍃) and formatted `Non-Veg` / `Veg` / `Jain` / `Eggetarian` with a color-coded dot.
+- **Files Changed:** `apps/web/src/components/ExplorePage.tsx`, `apps/web/src/App.tsx`, `apps/web/src/components/ArchitecturePage.tsx`, `apps/web/src/components/GenieWalkthrough.tsx`, `apps/web/src/index.css`
+- **Status:** Built & live locally ONLY on `http://localhost:3000` (no `git push` / deploy).
+
+---
+
+### #28 — Dark Mode High-Contrast Gradients, Human-Friendly Block Labels & Theme-Animated Explore Filters
+- **Found:** 2026-12-25 (10:57 IST) — 7 user screenshots showing dark mode contrast glitches & plain Explore filter UI
+- **Issues Fixed:**
+  1. **Dark Mode Visibility (`index.css`, `ProfilePage.tsx`, `OrdersPage.tsx`, `ArchitecturePage.tsx`):**
+     - Replaced un-overridden Tailwind light gradients (`via-white`, `to-white`, `from-sky-100/70`, `from-orange-50/70`) on **Blocked Allergens** (`Dairy`, `Peanuts`, etc.) and **Scheduled Orders** with dedicated `.allergen-card`, `.allergen-card-blocked`, and `.scheduled-order-card` classes that stay crisp in both Light and Dark mode.
+     - Added missing dark-mode rules for `text-orange-900` (fixes `Auth & Rate Guard` on Architecture pipeline), `text-red-900`, `bg-red-50/95`, `bg-emerald-50/95`, `bg-stone-900/95`, `via-white`, `sky/rose/teal` badges, and search input shells.
+  2. **Human-Friendly Blocked Dish Copy (`ExplorePage.tsx`):**
+     - Replaced raw backend codes (`ALLERGEN_VIOLATION` / `DIET_VIOLATION`) with readable labels (`Contains peanut`, `Not Jain-friendly`, etc.) via `formatFriendlyBlockReason()`.
+     - Replaced **`+ Test Block`** button with **`Why blocked?`** (`ShieldAlert` icon).
+  3. **Interactive Animated Controls (`ExplorePage.tsx` & `index.css`):**
+     - Replaced plain checkbox with an animated sliding **`Hide blocked items`** shield switch showing live blocked item count.
+     - Added **rotating personalized search placeholders**, glowing focus ring, and `×` clear button.
+     - Added **flaming fire-burn glow + rising ember sparks** on **`Spicy`**, **golden coin shimmer** on **`Under ₹300`**, and **9 unique cuisine burst animations** (`South Indian` waving banana leaves, `North Indian` thali/tandoori steam, `Biryani` dum pot & saffron, `Chinese` wok flames & noodles, `Street Food` chaat confetti, `Healthy` garden leaves, `Desserts` sweet sprinkles, `Seafood` ocean waves & bubbles, `All` sparkles).
+- **Files Changed:** `apps/web/src/index.css`, `apps/web/src/components/ProfilePage.tsx`, `apps/web/src/components/OrdersPage.tsx`, `apps/web/src/components/ArchitecturePage.tsx`, `apps/web/src/components/ExplorePage.tsx`
+- **Status:** Built & live locally ONLY on `http://localhost:3000` (no `git push` / deploy).
+
+---
+
+### #27 — Studio-Warm Master Bus + Rebuilt Character, Diet, Allergen & Budget Sounds
+- **Found:** 2026-12-25 (10:48 IST) — user reported existing sounds felt harsh/mismatched to the characters and Profile page
+- **Root Cause:** Raw unfiltered `sawtooth`/`square` waves piped straight to `ctx.destination` with zero reverb, zero dynamics compression, and single short noise bursts sounded like harsh microwave beeps / static glitches instead of physical instruments and natural ingredient foley.
+- **Fix:**
+  - Rebuilt **`apps/web/src/lib/sounds.ts`** around a **soft mastering bus** (`DynamicsCompressor` + custom stereo warm room `ConvolverNode` impulse response) and acoustic instrument primitives (`playPluck`, `playBell`, `playMarimba`, `playEPiano`, `playCrackSequence`). Zero harsh `sawtooth` or `square` oscillators remain!
+  - Matched every **10 character avatars** to their real vibe: `Chef` (brass kitchen service bell), `Spice` (fiery sizzle + spice shaker + flourish), `Foodie` (bouncy marimba grin), `Sunny` (golden Fmaj7 harp strum), `Chai` (ceramic cup/saucer tink + pour), `Genie` (magical lamp swirl + celesta cascade), `Cool` (smooth Rhodes m9 + finger snap), `Pixel` (cozy warm retro power-up), `Yum` (playful cartoon pop + chime), `Vibe` (chill lo-fi Rhodes maj9 swell).
+  - Matched all **4 diet comedy characters**: `Jain` (432Hz beating Tibetan singing bowl), `Veg` (fresh breezy kalimba chime), `Eggetarian` (crisp shell tap-crack + sunny chirp), `Non-Veg` (juicy grill sizzle + swagger bass + snap).
+  - Upgraded all **9 allergens** to multi-micro-impulse acoustic cracking/foley sequences (hollow peanut squeeze-crack, dense walnut crunch, milk glug-bloop, flaky bread-crust snap, two-tap eggshell crack + drop, 6-click soy bean rattle, brittle claw snap, splash + bubble bloops, tiny sesame rain).
+  - Added dedicated **`playBudgetTierSound()`** (`low` coin plink, `mid` warm chime, `high` golden treasure shimmer) and city-chip tap sound in **`ProfilePage.tsx`**.
+- **Files Changed:** `apps/web/src/lib/sounds.ts`, `apps/web/src/components/ProfilePage.tsx`
+- **Status:** Built & live locally ONLY on `http://localhost:3000` (no `git push` / deploy).
+
+---
+
+### #26 — 25+ Bespoke Character, Allergen-Cracking Foley, Diet & Chat Sounds + Removed Duplicate Top Banners
+- **Found:** 2026-12-25 (10:40 IST) — user screenshot of duplicate green Explore banner + sound customization request
+- **Symptom:** Inline green banners on Explore/Orders duplicated the floating side `<GenieReactionToast />`. UI tones were shared instead of tailored to each character, allergen ingredient, dietary preference, chat Enter send, and `"Tell me?"` prompt.
+- **Fix:**
+  - Expanded **`apps/web/src/lib/sounds.ts`** with pure Web Audio oscillators + filtered noise foley:
+    - **10 unique avatar character sounds** (`playAvatarSound`): skillet ding (`Chef`), sizzle+zip (`Spice`), bubbly pop (`Foodie`), harp sparkle (`Sunny`), teacup clink+pour (`Chai`), magic lamp glissando (`Genie`), bass slide+snap (`Cool`), 8-bit coin (`Pixel`), cartoon boing (`Yum`), chill marimba (`Vibe`).
+    - **9 unique allergen ingredient-cracking/foley sounds** (`playAllergenSound`): peanut shell crack, walnut crunch, dairy bloop, gluten crust snap, eggshell tap-crack, soy rattle, shellfish snap, fish splash, sesame sprinkle.
+    - **4 unique diet sounds** (`playDietSound`): Jain singing bowl (`528Hz`), Veg leaf chime, Eggetarian tap+chirp, Non-Veg grill sear+bass hit.
+    - **Chat & Genie sounds**: joyful shimmering whoosh+chime on Enter/Send (`chat_send`), curious 2-note upward lilt for `"Tell me?"` (`genie_question`), warm answer chime (`genie_reply`), plus clickable chat `<GenieMascot />` mood chime.
+  - Added `silent` flag to `triggerGenieReaction()` in `GenieMascot.tsx` so bespoke Profile/Group sounds don't double-play.
+  - Removed the redundant inline green feedback banners from `ExplorePage.tsx` and `OrdersPage.tsx` (keeping only the floating side `<GenieReactionToast />`).
+  - Restored missing `GenieMascot` import in `GroupOrderView.tsx` and wired `chat_send` / `genie_reply` / `genie_question` in both `App.tsx` and `GroupOrderView.tsx`.
+- **Files Changed:** `apps/web/src/lib/sounds.ts`, `apps/web/src/components/GenieMascot.tsx`, `apps/web/src/components/ProfilePage.tsx`, `apps/web/src/components/GroupOrderView.tsx`, `apps/web/src/components/ExplorePage.tsx`, `apps/web/src/components/OrdersPage.tsx`, `apps/web/src/App.tsx`
+- **Status:** Built & live locally ONLY on `http://localhost:3000` (no `git push` / deploy).
+
+---
+
+### #25 — Real Riding `<GenieMascot />` Budget Slider & Zero-Asset Web Audio UI Sound Effects
+- **Found:** 2026-12-25 (10:32 IST) — user screenshot of sad crude circle above budget track
+- **Symptom:** Custom tiny budget SVG didn't resemble Twiggy Genie, looked overly sad below ₹500, floated disconnected above the track with lag, and displayed `Saver` / `Royal` labels below. App also had no tactile UI sound tones for select/add/save/order/block.
+- **Fix:**
+  - Replaced the crude SVG with our **real `<GenieMascot />`** centered directly ON the slider track line (`top-1/2 -translate-y-1/2 -translate-x-1/2`, zero lag, native drag input spanning the entire bar): **`question`** (`< ₹500`, cheerful thoughtful), **`greeting`** (`₹500–₹1,999`, friendly smile), **`money`** (`≥ ₹2,000`, ₹-eyes!). Removed `Saver` / `Royal` tier labels completely.
+  - Built **`apps/web/src/lib/sounds.ts`** (pure Web Audio API synthesizer, 0 external files, 0 ms latency): distinct musical tones for `select`, `tick`, `add` (C–E–G chime), `save` (double sparkle), `order` (fanfare chord), `remove` (soft boop), `block` (low buzz), and `toggle_on`/`toggle_off`.
+  - Auto-wired mood-matched SFX inside `triggerGenieReaction()`, added tier-crossing sounds on the budget slider + `select` tone on nav switches, and added a persistent **`Volume2` / `VolumeX` mute button** in the top bar.
+- **Files Changed:** `apps/web/src/lib/sounds.ts` (new), `apps/web/src/components/GenieMascot.tsx`, `apps/web/src/components/ProfilePage.tsx`, `apps/web/src/App.tsx`
+- **Status:** Built & live locally ONLY on `http://localhost:3000` (no `git push` / deploy).
+
+---
+
+### #24 — Comedy Diet Characters, Allergen Visual Cards, Riding Budget Genie, Avatar Reaction ID Fix & Scheduled Orders
+- **Found:** 2026-12-25 (10:12 IST) — 4 user screenshots + feature request
+- **Root Cause of `"Foodie avatar locked in!"`:** `reactionMap` (in `ProfilePage.tsx`) and `AVATAR_COMPLIMENTS` (in `groupOrders.ts`) used display labels (`"chef"`, `"spice"`, `"foodie"`) instead of actual `GROUP_AVATARS` IDs (`"adventurer_peach"`, `"adventurer_rose"`, `"big_smile"`, `"lorelei"`, `"micah"`, `"bottts"`, `"avataaars"`, `"pixel"`, `"fun_emoji"`, `"thumbs"`).
+- **Changes Made:**
+  1. Added **4 animated comedy SVG diet characters** (`DietComedyAvatar` for `Jain`, `Veg`, `Eggetarian`, `Non-Veg`) in `ProfilePage.tsx`.
+  2. Added **ingredient-themed visual backgrounds & emoji watermarks** to all 9 `Blocked Allergens` cards (`Peanuts`, `Tree Nuts`, `Dairy`, `Gluten`, `Egg`, `Soy`, `Shellfish`, `Fish`, `Sesame`).
+  3. Replaced the plain orange budget slider dot with an **animated riding `BudgetGenieThumb`** that changes expression/outfit across 3 tiers: **Saver `< ₹500`**, **Balanced `₹500–₹1,999`**, and **Royal Rich `≥ ₹2,000`**.
+  4. Fixed all **10 exact avatar IDs** in both `ProfilePage.tsx` (3 rotating witty lines each) and `groupOrders.ts`.
+  5. Built **Scheduled Orders end-to-end**: new `scheduled_orders` table (`schema.ts`, auto-migrated in `db/index.ts`), `GET /api/orders/scheduled`, `POST /api/orders/schedule` (re-verifies cart safety & future timestamp), `DELETE /api/orders/scheduled/:id` (user-scoped `404`), Bag quick-slot scheduler (`+30 min`, `+1 hr`, `8:00 PM`, `Tmrw 1 PM`, custom time & note), and live **Scheduled Orders** section in `OrdersPage.tsx`.
+- **Status:** Built & verified locally ONLY (no `git push` / deploy without explicit user approval).
+
+---
+
+### #23 — Live Dual-Perspective Avatar Announcements in Group Chat (Pending-Name Support!)
+- **Found:** 2026-12-25 (09:37 IST) — user feedback on Group Order avatar picker
+- **Symptom:** Clicking a character avatar inside `/group/:code` updated the picker locally, but Genie stayed silent in Group Chat instead of reacting personally to the picker and announcing it simultaneously to friends.
+- **Fix:**
+  - Added **`POST /api/group-orders/:code/avatar-event`** in `apps/api/src/routes/groupOrders.ts` with 10 character-specific rotating dual-perspective lines (`selfLine` vs `othersLine`), persisted as `senderRole: "GENIE_AVATAR"` (zero DB schema migration!) and broadcast live over SSE.
+  - Added `announceGroupAvatar()` in `apps/web/src/api.ts`.
+  - Updated `apps/web/src/components/GroupOrderView.tsx` to:
+    - Announce immediately if the user's name is already entered.
+    - Store `pendingAvatarRef` if the user picks a Bitmoji *first* and types their name *after*, automatically firing once typing pauses (`650ms`).
+    - Render **`selfLine`** (*"You look amazing as Chef!"*) for the picker and **`othersLine`** (*"Rishikesh made a choice — Chef vibes unlocked!"*) for every friend simultaneously!
+- **Files Changed:** `apps/api/src/routes/groupOrders.ts`, `apps/web/src/api.ts`, `apps/web/src/components/GroupOrderView.tsx`
+- **Status:** Built & verified locally ONLY (no `git push` / deploy without explicit user approval).
+
+---
 
 ### #22 — Guest Name Fix, Animated Avatars, Glowing Composers, Tasty Group Menu, Orders Cards & Aligned Sidebar Dot
 - **Found:** 2026-12-25 (09:12 IST) — 6 user screenshots
