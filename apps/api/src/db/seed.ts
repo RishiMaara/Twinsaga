@@ -238,31 +238,52 @@ export async function seedDatabase(options?: { force?: boolean }) {
       })
       .onConflictDoNothing();
 
-    // Seed 2 delivered past orders so preference memory ("your usual from Meghana Foods?") works live!
+    // Seed 2 distinct delivered past orders so preference memory works cleanly without duplicate cards in /orders
     const meghana = restRows.find((r) => r.name.includes("Meghana")) ?? restRows[0];
-    const meghanaDish =
-      validDishes.find((d) => d.restaurantId === meghana.id && d.diet === "veg" && !d.allergens.includes("peanut")) ??
-      validDishes.find((d) => d.diet === "veg" && !d.allergens.includes("peanut"));
+    const safeMeghanaDishes = validDishes.filter(
+      (d) => d.restaurantId === meghana.id && d.diet === "veg" && !d.allergens.includes("peanut")
+    );
+    const seenSeedNames = new Set<string>();
+    const seedPicks: typeof validDishes = [];
+    for (const d of safeMeghanaDishes) {
+      const k = d.name.trim().toLowerCase();
+      if (seenSeedNames.has(k)) continue;
+      seenSeedNames.add(k);
+      seedPicks.push(d);
+      if (seedPicks.length === 2) break;
+    }
+    if (seedPicks.length < 2) {
+      for (const d of validDishes.filter((x) => x.diet === "veg" && !x.allergens.includes("peanut"))) {
+        const k = d.name.trim().toLowerCase();
+        if (seenSeedNames.has(k)) continue;
+        seenSeedNames.add(k);
+        seedPicks.push(d);
+        if (seedPicks.length === 2) break;
+      }
+    }
 
-    if (meghana && meghanaDish) {
-      for (const idx of [1, 2]) {
+    if (meghana && seedPicks.length > 0) {
+      for (let i = 0; i < seedPicks.length; i++) {
+        const idx = i + 1;
+        const seedDish = seedPicks[i];
+        const seedRest = restRows.find((r) => r.id === seedDish.restaurantId) ?? meghana;
         const cfmId = `cfm_demo_seed_${idx}`;
         const ordId = `ord_demo_seed_${idx}`;
         const ago = new Date(Date.now() - idx * 3 * 24 * 60 * 60 * 1000);
-        const subtotal = meghanaDish.priceInr;
+        const subtotal = seedDish.priceInr;
         const taxes = Math.round(subtotal * 0.05 * 100) / 100;
-        const total = subtotal + meghana.deliveryFeeInr + 5 + taxes;
+        const total = subtotal + seedRest.deliveryFeeInr + 5 + taxes;
 
         await db
           .insert(schema.orderConfirmations)
           .values({
             id: cfmId,
             userId: demoUserId,
-            restaurantId: meghana.id,
+            restaurantId: seedRest.id,
             cartSnapshotHash: `seed_hash_${idx}`,
-            itemsSnapshot: [{ dishId: meghanaDish.id, name: meghanaDish.name, qty: 1, priceInr: meghanaDish.priceInr }],
+            itemsSnapshot: [{ dishId: seedDish.id, name: seedDish.name, qty: 1, priceInr: seedDish.priceInr }],
             subtotalInr: subtotal,
-            deliveryFeeInr: meghana.deliveryFeeInr,
+            deliveryFeeInr: seedRest.deliveryFeeInr,
             platformFeeInr: 5,
             taxesInr: taxes,
             totalInr: total,
@@ -280,12 +301,12 @@ export async function seedDatabase(options?: { force?: boolean }) {
           .values({
             id: ordId,
             userId: demoUserId,
-            restaurantId: meghana.id,
-            restaurantName: meghana.name,
+            restaurantId: seedRest.id,
+            restaurantName: seedRest.name,
             confirmationId: cfmId,
             status: "DELIVERED",
             subtotalInr: subtotal,
-            deliveryFeeInr: meghana.deliveryFeeInr,
+            deliveryFeeInr: seedRest.deliveryFeeInr,
             platformFeeInr: 5,
             taxesInr: taxes,
             totalInr: total,
@@ -302,13 +323,13 @@ export async function seedDatabase(options?: { force?: boolean }) {
           .values({
             id: `oi_demo_seed_${idx}`,
             orderId: ordId,
-            dishId: meghanaDish.id,
-            dishName: meghanaDish.name,
-            unitPriceInr: meghanaDish.priceInr,
+            dishId: seedDish.id,
+            dishName: seedDish.name,
+            unitPriceInr: seedDish.priceInr,
             quantity: 1,
-            lineTotalInr: meghanaDish.priceInr,
-            diet: meghanaDish.diet,
-            spiceLevel: meghanaDish.spiceLevel,
+            lineTotalInr: seedDish.priceInr,
+            diet: seedDish.diet,
+            spiceLevel: seedDish.spiceLevel,
           })
           .onConflictDoNothing();
 

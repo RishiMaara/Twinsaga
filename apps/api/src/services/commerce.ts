@@ -268,6 +268,7 @@ export async function searchRestaurants(
     "breakfast", "something", "dish", "dishes", "item", "items", "please", "want",
   ]);
   const queryCoreTokens = queryLower
+    .replace(/[^a-z0-9\s]/g, " ")
     .split(/\s+/)
     .filter((t) => t.length >= 2 && !fillerWords.has(t));
   let exactMatchCount = 0;
@@ -448,12 +449,61 @@ export async function searchRestaurants(
 
   const noExactDishMatch = Boolean(queryLower && queryCoreTokens.length > 0 && exactMatchCount === 0);
   let availableCuisinesInCity: string[] | undefined;
+  let blockedByProfileMatches:
+    | {
+        count: number;
+        sampleDish: string;
+        sampleDishId: string;
+        restaurantName: string;
+        reasons: string[];
+      }
+    | undefined;
   let sampleSafeDishesInCity:
     | Array<{ name: string; restaurantName: string; cuisine: string; priceInr: number; spiceLevel: number }>
     | undefined;
 
   if (results.length === 0 || noExactDishMatch) {
     const restMap = new Map(filteredRests.map((r) => [r.id, r]));
+    // Distinguish "truly not sold in city" vs "sold here, but blocked by user's diet/allergen profile"!
+    if (queryCoreTokens.length > 0) {
+      const unsafeMatching = dishRows.filter((d) => {
+        if (!d.isAvailable) return false;
+        const nameLow = d.name.toLowerCase();
+        if (!queryCoreTokens.every((t) => nameLow.includes(t))) return false;
+        return !evaluateDishSafety(
+          { diet: userDiet, allergens: excludedAllergens },
+          {
+            id: d.id,
+            name: d.name,
+            description: d.descriptionSanitized,
+            diet: d.diet,
+            jainFriendly: d.jainFriendly,
+            allergens: d.allergens,
+          }
+        ).safe;
+      });
+      if (unsafeMatching.length > 0) {
+        const sample = unsafeMatching[0];
+        const sampleCheck = evaluateDishSafety(
+          { diet: userDiet, allergens: excludedAllergens },
+          {
+            id: sample.id,
+            name: sample.name,
+            description: sample.descriptionSanitized,
+            diet: sample.diet,
+            jainFriendly: sample.jainFriendly,
+            allergens: sample.allergens,
+          }
+        );
+        blockedByProfileMatches = {
+          count: unsafeMatching.length,
+          sampleDish: sample.name,
+          sampleDishId: sample.id,
+          restaurantName: restMap.get(sample.restaurantId)?.name ?? sample.restaurantId,
+          reasons: sampleCheck.reasons.map((r) => r.message),
+        };
+      }
+    }
     const cSet = new Set<string>();
     for (const r of filteredRests) {
       for (const c of r.cuisineTags ?? []) if (c?.trim()) cSet.add(c.trim());
@@ -508,11 +558,14 @@ export async function searchRestaurants(
     totalMatches: results.length,
     exactMatchCount,
     noExactDishMatch,
-    note: noExactDishMatch
-      ? `No dishes in ${targetCity} matched "${params.query}". Tell the user honestly it is unavailable in ${targetCity} and ONLY suggest dishes/cuisines from restaurants, sampleSafeDishesInCity, or availableCuisinesInCity — NEVER invent items not listed here.`
-      : results.length === 0 && queryLower
-        ? `No open matches for "${params.query}" in ${targetCity}. Tell the user honestly and ONLY suggest alternatives from sampleSafeDishesInCity or availableCuisinesInCity — NEVER invent items not listed here.`
-        : undefined,
+    blockedByProfileMatches,
+    note: blockedByProfileMatches
+      ? `BLOCKED BY USER PROFILE (NOT unavailable in ${targetCity}): ${blockedByProfileMatches.count} "${blockedByProfileMatches.sampleDish}" dish(es) DO exist at open kitchens in ${targetCity} (e.g. ${blockedByProfileMatches.restaurantName}, ${blockedByProfileMatches.sampleDishId}), but are excluded because: ${blockedByProfileMatches.reasons.join("; ")}. Tell the user clearly that ${targetCity} DOES sell it, explain the exact diet/allergen block, and offer safe alternatives from sampleSafeDishesInCity.`
+      : noExactDishMatch
+        ? `No dishes in ${targetCity} matched "${params.query}". Tell the user honestly it is unavailable in ${targetCity} and ONLY suggest dishes/cuisines from restaurants, sampleSafeDishesInCity, or availableCuisinesInCity — NEVER invent items not listed here.`
+        : results.length === 0 && queryLower
+          ? `No open matches for "${params.query}" in ${targetCity}. Tell the user honestly and ONLY suggest alternatives from sampleSafeDishesInCity or availableCuisinesInCity — NEVER invent items not listed here.`
+          : undefined,
     availableCuisinesInCity,
     sampleSafeDishesInCity,
     userProfileApplied: { diet: userDiet, excludedAllergens },

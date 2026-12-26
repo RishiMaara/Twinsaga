@@ -292,6 +292,9 @@ export function startOrderSimulator() {
       for (const order of activeOrders) {
         await syncOrderLifecycle(order);
       }
+      // Also fire any due scheduled orders cleanly on the same heartbeat!
+      const { dispatchDueScheduledOrders } = await import("./scheduledOrders.js");
+      await dispatchDueScheduledOrders();
     } catch {
       // Keep simulator resilient across transient DB/shutdown events
     }

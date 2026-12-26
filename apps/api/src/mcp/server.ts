@@ -105,6 +105,15 @@ const SearchRestaurantsOutputShape = {
   totalMatches: z.number(),
   exactMatchCount: z.number(),
   noExactDishMatch: z.boolean(),
+  blockedByProfileMatches: z
+    .object({
+      count: z.number(),
+      sampleDish: z.string(),
+      sampleDishId: z.string(),
+      restaurantName: z.string(),
+      reasons: z.array(z.string()),
+    })
+    .optional(),
   note: z.string().optional(),
   availableCuisinesInCity: z.array(z.string()).optional(),
   sampleSafeDishesInCity: z

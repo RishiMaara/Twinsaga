@@ -56,6 +56,7 @@ import {
   viewCart,
 } from "./services/commerce.js";
 import { advanceOrderStatus, orderEventBus, startOrderSimulator, type OrderUpdateEvent } from "./services/orderEvents.js";
+import { dispatchDueScheduledOrders } from "./services/scheduledOrders.js";
 import { getContextualSuggestions } from "./services/weather.js";
 import {
   addTicketMessage,
@@ -572,6 +573,7 @@ app.post("/api/orders", requireAuth, async (req: AuthedRequest, res, next) => {
 
 app.get("/api/orders", requireAuth, async (req: AuthedRequest, res, next) => {
   try {
+    await dispatchDueScheduledOrders(req.user!.id).catch(() => {});
     res.json({ orders: await getOrderHistory(req.user!, 20) });
   } catch (err) {
     next(err);
@@ -581,6 +583,7 @@ app.get("/api/orders", requireAuth, async (req: AuthedRequest, res, next) => {
 // Scheduled Orders (registered BEFORE /api/orders/:id so "scheduled" is never parsed as an order ID!)
 app.get("/api/orders/scheduled", requireAuth, async (req: AuthedRequest, res, next) => {
   try {
+    await dispatchDueScheduledOrders(req.user!.id).catch(() => {});
     const db = getDb();
     const rows = await db
       .select()
@@ -840,7 +843,12 @@ app.get("/api/conversations", requireAuth, async (req: AuthedRequest, res, next)
     const rows = await db
       .select()
       .from(schema.conversations)
-      .where(eq(schema.conversations.userId, req.user!.id))
+      .where(
+        and(
+          eq(schema.conversations.userId, req.user!.id),
+          sql`EXISTS (SELECT 1 FROM ${schema.messages} WHERE ${schema.messages.conversationId} = ${schema.conversations.id})`
+        )
+      )
       .orderBy(desc(schema.conversations.updatedAt))
       .limit(25);
     res.json({ conversations: rows });

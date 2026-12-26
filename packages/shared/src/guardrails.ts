@@ -467,8 +467,8 @@ export function isExplicitAffirmation(message: string): boolean {
   }
 
   const affirmativePatterns = [
-    /^(yes|yep|yeah|yup|sure|ok|okay|k|confirm|confirmed|approve|approved|proceed|go\s+ahead|place\s+it|place\s+(the\s+)?order|order\s+it|do\s+it|haan|ha|ji|thik\s+hai|theek\s+hai|chalo|kar\s+do|order\s+kar\s+do|confirm\s+order|looks\s+good|sounds\s+good|perfect|book\s+it|send\s+it)$/,
-    /\b((yes|yeah|yep|yup|ok|okay|sure)\s+(confirm|place|go\s+ahead|please|proceed)|please\s+place|please\s+confirm|haan\s+kar\s+do|haan\s+confirm|i\s+confirm|confirm\s+high\s+value|confirm\s+and\s+place)\b/,
+    /^(yes|yep|yeah|yup|sure|ok|okay|k|confirm|confirmed|approve|approved|proceed|go\s+ahead|place\s+it|place\s+(the\s+)?order|order\s+it|do\s+it|haan|ha|ji|thik\s+hai|theek\s+hai|chalo|kar\s+do|order\s+kar\s+do|book\s+kar\s+do|book\s+kar\s+de|place\s+kar\s+do|confirm\s+order|looks\s+good|sounds\s+good|perfect|book\s+it|send\s+it|bhej\s+do)$/,
+    /\b((yes|yeah|yep|yup|ok|okay|sure|looks\s+good|sounds\s+good|perfect)\s+(confirm|place|go\s+ahead|please|proceed|book\s+it|order\s+it)|please\s+place|please\s+confirm|please\s+book|haan\s+(bhai\s+|yaar\s+|ji\s+)?(kar\s+do|kar\s+de|book\s+kar\s+do|book\s+kar\s+de|order\s+kar\s+do|place\s+kar\s+do|confirm|bhej\s+do)|bhai\s+(order|book|place)\s+kar\s+(do|de)|book\s+kar\s+(do|de)|i\s+confirm|confirm\s+high\s+value|confirm\s+and\s+place)\b/,
   ];
 
   return affirmativePatterns.some((re) => re.test(cleaned));

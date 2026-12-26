@@ -168,7 +168,7 @@ export async function getContextualSuggestions(cityName: string): Promise<Contex
     isRainy: false,
     timeOfDay,
     headline: `Dinner time in ${city.name} (${weather.tempC}°C) — top-rated hot meals nearby`,
-    suggestionPrompt: "Something spicy and delicious under ₹300 for dinner",
+    suggestionPrompt: "Show me spicy dinner options under ₹300",
     tags: ["Dinner Picks", "Top Rated", "Under ₹300"],
     source: weather.source,
   };
