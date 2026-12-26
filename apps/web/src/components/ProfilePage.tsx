@@ -197,9 +197,32 @@ export const ProfilePage: React.FC<{
     triggerGenieReaction(`Welcome to ${nextCity}! Switched to verified local zone.`, "greeting", undefined, true);
   };
 
-  const handleSave = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setError(null);
+  // Debounced auto-save: every name, city, diet, allergen & budget change persists automatically (no Save bar!)
+  const autoSaveTimerRef = React.useRef<number | null>(null);
+  const lastSavedSigRef = React.useRef<string>("");
+  const currentSig = JSON.stringify({
+    name: name.trim(),
+    city,
+    addressText: addressText.trim(),
+    diet,
+    allergens: [...allergens].sort(),
+    defaultBudgetInr: Math.max(100, Math.round(Number(budget) || 500)),
+  });
+  const userSig = JSON.stringify({
+    name: user.name.trim(),
+    city: user.city,
+    addressText: user.addressText.trim(),
+    diet: user.diet,
+    allergens: [...user.allergens].sort(),
+    defaultBudgetInr: user.defaultBudgetInr,
+  });
+
+  useEffect(() => {
+    lastSavedSigRef.current = userSig;
+  }, [user.id, userSig]);
+
+  useEffect(() => {
+    if (!isDirty) return;
     if (!name.trim()) {
       setError("Name cannot be empty.");
       return;
@@ -208,39 +231,59 @@ export const ProfilePage: React.FC<{
       setError("Delivery address cannot be empty.");
       return;
     }
-    setSaving(true);
-    try {
-      const res = await api.updateProfile({
-        name: name.trim(),
-        city,
-        addressText: addressText.trim(),
-        diet,
-        allergens,
-        defaultBudgetInr: Math.max(100, Math.round(Number(budget) || 500)),
-      });
-      void onSaved(res.user);
-      setName(res.user.name);
-      setSavedToast(true);
-      triggerGenieReaction("Profile & safety rules saved!", "celebrate", "save");
-      setTimeout(() => setSavedToast(false), 3000);
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : "Could not save profile.";
-      setError(msg);
-      triggerGenieReaction(msg, "sad");
-    } finally {
-      setSaving(false);
-    }
+    if (currentSig === lastSavedSigRef.current) return;
+    setError(null);
+    if (autoSaveTimerRef.current) window.clearTimeout(autoSaveTimerRef.current);
+    autoSaveTimerRef.current = window.setTimeout(async () => {
+      setSaving(true);
+      try {
+        const res = await api.updateProfile({
+          name: name.trim(),
+          city,
+          addressText: addressText.trim(),
+          diet,
+          allergens,
+          defaultBudgetInr: Math.max(100, Math.round(Number(budget) || 500)),
+        });
+        lastSavedSigRef.current = JSON.stringify({
+          name: res.user.name.trim(),
+          city: res.user.city,
+          addressText: res.user.addressText.trim(),
+          diet: res.user.diet,
+          allergens: [...res.user.allergens].sort(),
+          defaultBudgetInr: res.user.defaultBudgetInr,
+        });
+        void onSaved(res.user);
+        setSavedToast(true);
+        triggerGenieReaction("Profile & safety rules saved!", "celebrate", "save");
+        window.setTimeout(() => setSavedToast(false), 2000);
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : "Could not save profile.";
+        setError(msg);
+        triggerGenieReaction(msg, "sad");
+      } finally {
+        setSaving(false);
+      }
+    }, 550);
+    return () => {
+      if (autoSaveTimerRef.current) window.clearTimeout(autoSaveTimerRef.current);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [currentSig, isDirty]);
+
+  const handleSave = (e: React.FormEvent) => {
+    e.preventDefault();
   };
 
   const safePct =
     stats && stats.totalDishes > 0 ? Math.round((stats.safeDishes / stats.totalDishes) * 100) : 0;
 
   return (
-    <div className="flex-1 overflow-y-auto px-4 py-6 md:px-8">
+    <div className="flex-1 overflow-y-auto px-4 pt-6 pb-10 md:px-8">
       <div className="mx-auto max-w-4xl space-y-6">
         <div className="flex flex-wrap items-end justify-between gap-4">
           <div className="flex items-center gap-3.5">
-            <GenieMascot mood={isDirty ? "detective" : savedToast ? "celebrate" : "greeting"} size={56} showBadge />
+            <GenieMascot mood={saving ? "thinking" : savedToast ? "celebrate" : "greeting"} size={56} showBadge />
             <div>
               <div className="mb-1 inline-flex items-center gap-1.5 rounded-full bg-orange-100 px-2.5 py-0.5 text-[11px] font-bold uppercase tracking-wide text-orange-700">
                 <User className="h-3 w-3" />
@@ -248,28 +291,25 @@ export const ProfilePage: React.FC<{
               </div>
               <h1 className="text-2xl font-extrabold tracking-tight text-stone-900">Your Profile</h1>
               <p className="text-sm text-stone-500">
-                Changes sync instantly to the Commerce API, MCP server, and Genie guardrails.
+                Changes auto-save instantly to the Commerce API, MCP server, and Genie guardrails.
               </p>
             </div>
           </div>
-          <div className="flex items-center gap-2">
-            {isDirty && !savedToast && (
-              <span className="rounded-full border border-amber-200 bg-amber-50 px-3 py-1 text-xs font-bold text-amber-800">
-                Unsaved changes
-              </span>
-            )}
-            {savedToast && (
-              <div className="inline-flex items-center gap-1.5 rounded-full border border-emerald-200 bg-emerald-50 px-3.5 py-1.5 text-xs font-bold text-emerald-800 shadow-sm">
-                <Check className="h-4 w-4 text-emerald-600" />
-                Profile &amp; safety rules saved!
-              </div>
-            )}
-          </div>
+          {saving && (
+            <span className="rounded-full border border-orange-200 bg-orange-50 px-3 py-1 text-xs font-bold text-orange-700">
+              Auto-saving…
+            </span>
+          )}
+          {error && (
+            <span className="rounded-full border border-red-200 bg-red-50 px-3 py-1 text-xs font-bold text-red-700">
+              ⚠ {error}
+            </span>
+          )}
         </div>
 
-        <form onSubmit={handleSave} className="grid gap-6 lg:grid-cols-3">
-          {/* Left 2 columns: Editable Form */}
-          <div className="space-y-5 lg:col-span-2">
+        <form onSubmit={handleSave} className="grid grid-cols-1 gap-6 lg:grid-cols-[1fr_270px]">
+          {/* Left column: Editable Form */}
+          <div className="min-w-0 space-y-5">
             {/* Identity & Address */}
             <section className="rounded-2xl border border-stone-200/80 bg-white p-5 shadow-sm">
               <div className="mb-4 flex items-center gap-2 text-sm font-bold text-stone-900">
@@ -288,7 +328,7 @@ export const ProfilePage: React.FC<{
                     </div>
                   </div>
                 </div>
-                <div className="grid grid-cols-5 gap-2 sm:grid-cols-10">
+                <div className="grid grid-cols-5 gap-2">
                   {GROUP_AVATARS.map((av) => {
                     const selected = av.id === avatarId;
                     return (
@@ -480,7 +520,7 @@ export const ProfilePage: React.FC<{
                   {allergens.length} blocked
                 </span>
               </div>
-              <div className="grid gap-2.5 sm:grid-cols-3">
+              <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3">
                 {ALLERGEN_OPTIONS.map((al) => {
                   const active = allergens.includes(al.key);
                   return (
@@ -497,7 +537,7 @@ export const ProfilePage: React.FC<{
                               "--al-dark-a": al.darkA,
                             } as React.CSSProperties)
                       }
-                      className={`group/al relative overflow-hidden rounded-2xl border px-3 py-3 text-left transition-all active:scale-[0.97] ${
+                      className={`group/al relative min-w-0 overflow-hidden rounded-2xl border px-3 py-3 text-left transition-all active:scale-[0.97] ${
                         active
                           ? "allergen-card-blocked shadow-sm shadow-red-500/20"
                           : "allergen-card border-stone-200 hover:-translate-y-0.5 hover:border-orange-300 hover:shadow-sm"
@@ -602,7 +642,7 @@ export const ProfilePage: React.FC<{
           </div>
 
           {/* Right sticky Live Safety Impact Panel */}
-          <div className="space-y-4 lg:sticky lg:top-6 lg:self-start">
+          <div className="min-w-0 space-y-4 lg:sticky lg:top-6 lg:self-start">
             <div className="rounded-2xl border border-stone-200/80 bg-white p-5 shadow-sm">
               <div className="text-xs font-bold uppercase tracking-wider text-stone-500">
                 Live Guardrail Impact
@@ -655,80 +695,8 @@ export const ProfilePage: React.FC<{
               )}
 
               <p className="mt-4 rounded-xl bg-stone-50 px-3 py-2 text-[11px] text-stone-500 border border-stone-100">
-                Edit any field on the left, then click <strong>Save &amp; Apply</strong> in the bottom bar.
+                Every edit on the left auto-saves and updates your live safety checks immediately.
               </p>
-            </div>
-          </div>
-
-          {/* Single Floating Sticky Bottom Save Bar */}
-          <div className="sticky bottom-3 z-20 lg:col-span-3">
-            <div
-              className={`flex flex-wrap items-center justify-between gap-3 rounded-2xl border px-4 py-3 transition-all duration-200 ${
-                error
-                  ? "border-red-300 bg-red-50/95 text-red-900 shadow-lg backdrop-blur"
-                  : isDirty
-                    ? "border-stone-800 bg-stone-900/95 text-white shadow-2xl backdrop-blur"
-                    : savedToast
-                      ? "border-emerald-200 bg-emerald-50/95 text-emerald-900 shadow-lg backdrop-blur"
-                      : "border-stone-200/80 bg-white/90 text-stone-500 shadow-sm backdrop-blur"
-              }`}
-            >
-              <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2 text-xs">
-                {error ? (
-                  <span className="font-semibold text-red-700">⚠ {error}</span>
-                ) : isDirty ? (
-                  <>
-                    <span className="font-bold text-orange-300">Unsaved:</span>
-                    {changedFields.map((label) => (
-                      <span
-                        key={label}
-                        className="rounded-full bg-white/10 px-2.5 py-0.5 text-[11px] font-semibold text-stone-100"
-                      >
-                        {label}
-                      </span>
-                    ))}
-                  </>
-                ) : savedToast ? (
-                  <span className="inline-flex items-center gap-1.5 font-bold">
-                    <Check className="h-4 w-4 text-emerald-600" />
-                    Profile &amp; safety rules saved and synced!
-                  </span>
-                ) : (
-                  <span className="inline-flex items-center gap-1.5 font-medium">
-                    <span className="h-2 w-2 rounded-full bg-emerald-500" />
-                    All profile changes synced
-                  </span>
-                )}
-              </div>
-
-              <div className="flex shrink-0 items-center gap-2">
-                {isDirty && (
-                  <button
-                    type="button"
-                    disabled={saving}
-                    onClick={handleReset}
-                    className={`rounded-xl border px-3.5 py-2 text-xs font-semibold transition disabled:opacity-50 ${
-                      error
-                        ? "border-red-200 bg-white text-red-700 hover:bg-red-100"
-                        : "border-white/15 bg-white/10 text-stone-200 hover:bg-white/20"
-                    }`}
-                  >
-                    Reset
-                  </button>
-                )}
-                <button
-                  type="submit"
-                  disabled={saving || !isDirty}
-                  className={`inline-flex items-center gap-1.5 rounded-xl px-5 py-2 text-xs font-extrabold transition disabled:opacity-45 ${
-                    isDirty
-                      ? "bg-gradient-to-r from-orange-500 to-amber-500 text-white shadow-lg shadow-orange-500/30 hover:from-orange-600 hover:to-amber-600"
-                      : "bg-stone-200 text-stone-500"
-                  }`}
-                >
-                  <Save className="h-3.5 w-3.5" />
-                  {saving ? "Saving..." : isDirty ? "Save & Apply" : "Saved"}
-                </button>
-              </div>
             </div>
           </div>
         </form>

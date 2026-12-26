@@ -5,6 +5,12 @@ import type { OrderSummary } from "../types";
 import { ReportIssueModal } from "./ReportIssueModal";
 import { GenieMascot, moodForOrderStatus } from "./GenieMascot";
 
+const inrFmt = new Intl.NumberFormat("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const formatInr = (n: number | string | null | undefined) => {
+  const num = Number(n ?? 0);
+  return Number.isFinite(num) ? inrFmt.format(num) : "0.00";
+};
+
 const STEPS = [
   { key: "PLACED", label: "Placed", icon: Package },
   { key: "ACCEPTED", label: "Accepted", icon: CheckCircle2 },
@@ -187,7 +193,7 @@ export const OrderTrackerCard: React.FC<{
             <div className="min-w-0">
               <div className="truncate text-[15px] font-bold text-[#1C1917]">{order.restaurantName}</div>
               <div className="text-xs text-stone-500">
-                ₹{order.totalInr} • {order.items?.length ?? 1} item{(order.items?.length ?? 1) === 1 ? "" : "s"}
+                ₹{formatInr(order.totalInr)} • {order.items?.length ?? 1} item{(order.items?.length ?? 1) === 1 ? "" : "s"}
               </div>
             </div>
           </div>

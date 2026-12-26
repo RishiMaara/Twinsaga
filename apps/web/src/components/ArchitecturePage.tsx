@@ -202,7 +202,7 @@ export const ArchitecturePage: React.FC = () => {
             <div className="mt-4 grid gap-2 sm:grid-cols-3 text-xs">
               <div className="rounded-xl bg-stone-50 p-3 border border-stone-100">
                 <div className="text-[10.5px] text-stone-500">Fallback Chain</div>
-                <div className="mt-1 font-mono text-[11px] font-semibold text-stone-800 truncate">
+                <div className="mt-1 break-words font-mono text-[11px] font-semibold leading-relaxed text-stone-800">
                   {data.runtime.fallbackChain.join(" → ")}
                 </div>
               </div>
@@ -226,7 +226,7 @@ export const ArchitecturePage: React.FC = () => {
                   Gemini Round-Robin Key Pool ({data.runtime.geminiKeyPool.length} keys)
                 </div>
                 <div className="flex flex-wrap gap-1.5">
-                  {data.runtime.geminiKeyPool.map((k) => (
+                  {data.runtime.geminiKeyPool.map((k, idx) => (
                     <span
                       key={k.id}
                       className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 font-mono text-[10.5px] font-semibold ${
@@ -236,7 +236,7 @@ export const ArchitecturePage: React.FC = () => {
                       }`}
                     >
                       <span className={`h-1.5 w-1.5 rounded-full ${k.status === "healthy" ? "bg-emerald-500" : "bg-amber-500"}`} />
-                      {k.id}: {k.masked} ({k.status === "healthy" ? `${k.totalSuccesses} ok` : `cooldown ${k.cooldownRemainingSec}s`})
+                      Key Slot #{idx + 1} ({k.status === "healthy" ? `${k.totalSuccesses} ok` : `cooldown ${k.cooldownRemainingSec}s`})
                     </span>
                   ))}
                 </div>
@@ -267,15 +267,15 @@ export const ArchitecturePage: React.FC = () => {
                           : "border-stone-100 bg-stone-50/70"
                     }`}
                   >
-                    <div className="flex items-center justify-between gap-2 font-bold text-stone-900">
-                      <span className="truncate">{ev.title}</span>
+                    <div className="flex flex-wrap items-center justify-between gap-2 font-bold text-stone-900">
+                      <span className="min-w-0 flex-1 break-words">{ev.title}</span>
                       {ev.latencyMs !== undefined && (
                         <span className="shrink-0 font-mono text-[10px] text-stone-400">
                           {ev.latencyMs}ms
                         </span>
                       )}
                     </div>
-                    <div className="mt-0.5 text-[10.5px] text-stone-600">{ev.detail}</div>
+                    <div className="mt-0.5 break-words text-[10.5px] text-stone-600">{ev.detail}</div>
                   </div>
                 ))}
               </div>

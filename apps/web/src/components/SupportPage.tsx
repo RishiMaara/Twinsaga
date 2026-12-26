@@ -3,22 +3,22 @@ import { AlertCircle, Camera, CheckCircle2, LifeBuoy, MessageSquare, Send, Shiel
 import { api, getStoredToken } from "../api";
 import type { OrderSummary } from "../types";
 import { readFilesAsDataUrls, ReportIssueModal } from "./ReportIssueModal";
-import { GenieMascot } from "./GenieMascot";
+import { GenieMascot, triggerGenieReaction } from "./GenieMascot";
 
 type Ticket = Awaited<ReturnType<typeof api.getSupportTickets>>["tickets"][number];
 
 const POLICIES = [
   {
     title: "No blind instant refunds",
-    detail: "Claims enter UNDER_REVIEW with ₹0 paid upfront. Refunds release only after photo/GPS/OTP verification.",
+    detail: "Claims are reviewed by Ops with ₹0 paid upfront. Refunds release only after photo, delivery route, or handoff code checks.",
   },
   {
     title: "One ticket per order",
-    detail: "Duplicate tickets on the same order are blocked (HTTP 409) — add follow-ups or extra photos in the existing thread.",
+    detail: "One claim per order — add follow-up messages or extra photos directly inside your existing ticket thread.",
   },
   {
     title: "Lifetime refund cap",
-    detail: "Enforced inside the Postgres transaction: cumulative refunds on an order can never exceed what you paid.",
+    detail: "Total refunds on an order are strictly capped at checkout time so payouts can never exceed what you paid.",
   },
   {
     title: "Photo evidence required",
@@ -66,7 +66,6 @@ export const SupportPage: React.FC<{ orders: OrderSummary[] }> = ({ orders }) =>
   const [opsNote, setOpsNote] = useState("");
   const [panelError, setPanelError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const [toast, setToast] = useState<string | null>(null);
 
   const load = async () => {
     const [w, t] = await Promise.all([api.getWallet(), api.getSupportTickets()]);
@@ -90,8 +89,7 @@ export const SupportPage: React.FC<{ orders: OrderSummary[] }> = ({ orders }) =>
   const ticketByOrder = new Map(tickets.map((t) => [t.orderId, t]));
 
   const flash = (msg: string) => {
-    setToast(msg);
-    setTimeout(() => setToast(null), 3000);
+    triggerGenieReaction(msg, "celebrate");
   };
 
   const patchTicket = (updated: Ticket) => {
@@ -211,22 +209,17 @@ export const SupportPage: React.FC<{ orders: OrderSummary[] }> = ({ orders }) =>
               </p>
             </div>
           </div>
-          {toast && (
-            <div className="rounded-full border border-emerald-200 bg-emerald-50 px-3.5 py-1.5 text-xs font-bold text-emerald-800 shadow-sm">
-              {toast}
-            </div>
-          )}
         </div>
 
         <div className="grid gap-5 lg:grid-cols-3">
           {/* Wallet Card */}
           <div className="rounded-2xl bg-gradient-to-br from-stone-900 via-stone-800 to-orange-950 p-5 text-white shadow-lg">
-            <div className="flex items-center justify-between text-xs text-stone-300">
-              <span className="flex items-center gap-1.5 font-semibold">
-                <Wallet className="h-4 w-4 text-orange-400" />
-                Twiggy Wallet
+            <div className="flex items-center justify-between gap-2 text-xs text-stone-300">
+              <span className="flex min-w-0 items-center gap-2 font-semibold">
+                <Wallet className="h-4 w-4 shrink-0 text-orange-400" />
+                <span>Twiggy Wallet</span>
               </span>
-              <span className="rounded-full bg-white/10 px-2 py-0.5 text-[10px]">Capped Ledger</span>
+              <span className="shrink-0 rounded-full bg-white/10 px-2 py-0.5 text-[10px]">Capped Balance</span>
             </div>
             <div className="mt-3 text-3xl font-extrabold">
               ₹{wallet ? wallet.balanceInr.toFixed(2) : "0.00"}
@@ -266,16 +259,16 @@ export const SupportPage: React.FC<{ orders: OrderSummary[] }> = ({ orders }) =>
                       onClick={() =>
                         existingTkt ? setActiveTicketId(existingTkt.id) : setSelectedOrder(o)
                       }
-                      className="flex items-center justify-between gap-2 rounded-xl border border-stone-200 bg-stone-50/70 p-3 text-left transition hover:border-orange-300 hover:bg-orange-50/40"
+                      className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-stone-200 bg-stone-50/70 p-3 text-left transition hover:border-orange-300 hover:bg-orange-50/40"
                     >
-                      <div className="min-w-0">
+                      <div className="min-w-0 flex-1">
                         <div className="truncate text-xs font-bold text-stone-900">{o.restaurantName}</div>
                         <div className="text-[10.5px] text-stone-500">
-                          ₹{o.totalInr} • {o.status}
+                          ₹{Number(o.totalInr).toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} • {o.status}
                         </div>
                       </div>
                       <span
-                        className={`shrink-0 rounded-lg border px-2.5 py-1 text-[10.5px] font-bold ${
+                        className={`shrink-0 whitespace-nowrap rounded-lg border px-2.5 py-1 text-[10.5px] font-bold ${
                           existingTkt
                             ? "border-indigo-200 bg-indigo-50 text-indigo-700"
                             : "border-stone-200 bg-white text-orange-700"

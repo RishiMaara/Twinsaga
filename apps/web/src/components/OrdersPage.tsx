@@ -7,6 +7,12 @@ import { ReportIssueModal } from "./ReportIssueModal";
 import { GenieMascot, triggerGenieReaction } from "./GenieMascot";
 import { FoodImage, getRestaurantImageUrl } from "../lib/foodImages";
 
+const inrFmt = new Intl.NumberFormat("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const formatInr = (n: number | string | null | undefined) => {
+  const num = Number(n ?? 0);
+  return Number.isFinite(num) ? inrFmt.format(num) : "0.00";
+};
+
 export const OrdersPage: React.FC<{
   orders: OrderSummary[];
   onRefresh: () => void;
@@ -15,6 +21,8 @@ export const OrdersPage: React.FC<{
   const [busyId, setBusyId] = useState<string | null>(null);
   const [issueOrder, setIssueOrder] = useState<OrderSummary | null>(null);
   const [scheduled, setScheduled] = useState<Awaited<ReturnType<typeof api.getScheduledOrders>>["scheduled"]>([]);
+
+  const pendingCancelTimersRef = React.useRef<Record<string, number>>({});
 
   const loadScheduled = async () => {
     try {
@@ -27,16 +35,52 @@ export const OrdersPage: React.FC<{
 
   useEffect(() => {
     void loadScheduled();
+    // Auto-check every 15s so due scheduled orders transition seamlessly into Active Orders!
+    const t = window.setInterval(() => {
+      void loadScheduled();
+      onRefresh();
+    }, 15000);
+    return () => {
+      window.clearInterval(t);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  const handleCancelScheduled = async (id: string) => {
-    try {
-      await api.cancelScheduledOrder(id);
-      setScheduled((prev) => prev.filter((s) => s.id !== id));
-      triggerGenieReaction("Scheduled order cancelled cleanly.", "sad");
-    } catch (e) {
-      triggerGenieReaction(e instanceof Error ? e.message : "Could not cancel schedule.", "alarm");
-    }
+  const handleCancelScheduled = (id: string) => {
+    const removed = scheduled.find((s) => s.id === id);
+    if (!removed) return;
+    setScheduled((prev) => prev.filter((s) => s.id !== id));
+
+    const timer = window.setTimeout(async () => {
+      delete pendingCancelTimersRef.current[id];
+      try {
+        await api.cancelScheduledOrder(id);
+      } catch (e) {
+        setScheduled((prev) => (prev.some((x) => x.id === id) ? prev : [removed, ...prev]));
+        triggerGenieReaction(e instanceof Error ? e.message : "Could not cancel schedule.", "alarm");
+      }
+    }, 5000);
+    pendingCancelTimersRef.current[id] = timer;
+
+    triggerGenieReaction(
+      `Cancelled ${removed.restaurantName} schedule.`,
+      "sad",
+      undefined,
+      false,
+      {
+        undoLabel: "Undo",
+        durationMs: 5000,
+        onUndo: () => {
+          const active = pendingCancelTimersRef.current[id];
+          if (active) {
+            window.clearTimeout(active);
+            delete pendingCancelTimersRef.current[id];
+          }
+          setScheduled((prev) => (prev.some((x) => x.id === id) ? prev : [removed, ...prev]));
+          triggerGenieReaction(`Restored ${removed.restaurantName} schedule!`, "celebrate", "add", true);
+        },
+      }
+    );
   };
 
   const active = orders.filter((o) => o.status !== "DELIVERED" && o.status !== "CANCELLED");
@@ -115,7 +159,7 @@ export const OrdersPage: React.FC<{
                     </div>
                     {s.note && <div className="mt-2 text-[11px] italic text-stone-500">“{s.note}”</div>}
                     <div className="mt-3 flex items-center justify-between border-t border-orange-100 pt-2.5">
-                      <span className="text-sm font-extrabold text-stone-900">₹{s.totalInr}</span>
+                      <span className="text-sm font-extrabold text-stone-900">₹{formatInr(s.totalInr)}</span>
                       <button
                         type="button"
                         onClick={() => void handleCancelScheduled(s.id)}
@@ -199,22 +243,22 @@ export const OrdersPage: React.FC<{
                         </span>
                       ))}
                     </div>
-                    <div className="mt-4 flex items-center justify-between gap-2 border-t border-stone-100 pt-3">
-                      <span className="text-base font-extrabold text-stone-900">₹{o.totalInr}</span>
-                      <div className="flex items-center gap-1.5">
+                    <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-stone-100 pt-3">
+                      <span className="shrink-0 text-base font-extrabold text-stone-900">₹{formatInr(o.totalInr)}</span>
+                      <div className="flex shrink-0 flex-wrap items-center gap-1.5">
                         <button
                           onClick={() => setIssueOrder(o)}
-                          className="inline-flex items-center gap-1 rounded-xl border border-stone-200 bg-stone-50 px-2.5 py-1.5 text-xs font-semibold text-stone-700 transition hover:border-emerald-300 hover:bg-emerald-50 active:scale-95"
+                          className="inline-flex shrink-0 whitespace-nowrap items-center gap-1 rounded-xl border border-stone-200 bg-stone-50 px-2.5 py-1.5 text-xs font-semibold text-stone-700 transition hover:border-emerald-300 hover:bg-emerald-50 active:scale-95"
                         >
-                          <LifeBuoy className="h-3.5 w-3.5 text-emerald-600" />
+                          <LifeBuoy className="h-3.5 w-3.5 shrink-0 text-emerald-600" />
                           Help
                         </button>
                         <button
                           disabled={busyId === o.orderId}
                           onClick={() => void handleReorder(o.orderId)}
-                          className="group/btn inline-flex items-center gap-1.5 rounded-xl bg-stone-900 px-3 py-1.5 text-xs font-bold text-white transition hover:bg-orange-600 active:scale-95 disabled:opacity-50"
+                          className="group/btn inline-flex shrink-0 whitespace-nowrap items-center gap-1.5 rounded-xl bg-stone-900 px-3 py-1.5 text-xs font-bold text-white transition hover:bg-orange-600 active:scale-95 disabled:opacity-50"
                         >
-                          <RotateCcw className="h-3.5 w-3.5 transition-transform duration-300 group-hover/btn:-rotate-180" />
+                          <RotateCcw className="h-3.5 w-3.5 shrink-0 transition-transform duration-300 group-hover/btn:-rotate-180" />
                           {busyId === o.orderId ? "Adding..." : "Reorder"}
                         </button>
                       </div>

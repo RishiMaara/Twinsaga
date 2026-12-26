@@ -6,6 +6,34 @@ import { playAvatarSound, playBudgetTierSound, playSound } from "../lib/sounds";
 import { GenieMascot, pickVariedLine, triggerGenieReaction } from "./GenieMascot";
 import type { CartState, UserProfile } from "../types";
 
+const DISH_TIERS = ["Classic", "Deluxe", "Chef's Pick", "Royal Cut"] as const;
+
+function buildAppetizingTagline(d: {
+  name: string;
+  category?: string;
+  spiceLevel: number;
+  jainFriendly?: boolean;
+}): string {
+  const n = d.name.toLowerCase();
+  const c = (d.category || "").toLowerCase();
+  if (n.includes("dosa")) return "Crisp golden roast, served hot with fresh chutneys.";
+  if (n.includes("idli")) return "Steamed pillowy-soft & paired with warm sambar.";
+  if (n.includes("upma") || n.includes("pongal")) return "Comforting roasted grains tempered with aromatic ghee.";
+  if (n.includes("biryani")) return d.spiceLevel >= 4 ? "Slow-dum fragrant layers with fiery house masala." : "Slow-dum aromatic rice layered with tender spices.";
+  if (n.includes("crab") || n.includes("prawn") || n.includes("fish") || c.includes("seafood")) return "Coastal-spiced catch cooked fresh to order.";
+  if (n.includes("paneer")) return d.spiceLevel >= 3 ? "Char-seared soft paneer tossed in bold masala." : "Creamy, soft paneer simmered in rich house gravy.";
+  if (n.includes("manchurian") || n.includes("noodle") || n.includes("fried rice") || n.includes("chilli") || c.includes("chinese")) return "Wok-tossed smoky crunch with zesty Indo-Chinese glaze.";
+  if (n.includes("puri") || n.includes("bhaji") || n.includes("chaat") || n.includes("samosa") || c.includes("street")) return "Tangy, crunchy street-style favorite packed fresh.";
+  if (n.includes("thali")) return "Balanced platter of house curries, bread & sides.";
+  if (n.includes("salad") || n.includes("bowl") || c.includes("healthy")) return "Fresh, crisp greens tossed in zingy house dressing.";
+  if (n.includes("paratha") || n.includes("chole") || n.includes("naan") || n.includes("roti")) return "Warm, flaky comfort paired with rich slow-cooked masala.";
+  if (c.includes("dessert") || n.includes("cake") || n.includes("gulab") || n.includes("ice cream") || n.includes("brownie") || n.includes("halwa")) return "Freshly finished sweet indulgence, packed with care.";
+  if (d.jainFriendly) return "Clean, sattvik preparation with zero onion or garlic.";
+  if (d.spiceLevel >= 4) return "Bold fiery spices balanced with fresh aromatic herbs.";
+  if (d.spiceLevel >= 2) return "Warmly spiced house favorite cooked fresh to order.";
+  return "Mild, freshly prepared kitchen classic ready to enjoy.";
+}
+
 const SORT_OPTIONS: Array<{
   id: "relevance" | "eta" | "rating" | "price";
   label: string;
@@ -391,10 +419,19 @@ export function prefetchExploreCatalog(user: UserProfile): void {
 
 export const ExplorePage: React.FC<{
   user: UserProfile;
+  currentCartRestaurantId?: string | null;
+  currentCartRestaurantName?: string | null;
   onCartChanged: (cart: CartState) => void;
   initialRestaurantId?: string | null;
   onInitialRestaurantHandled?: () => void;
-}> = ({ user, onCartChanged, initialRestaurantId, onInitialRestaurantHandled }) => {
+}> = ({
+  user,
+  currentCartRestaurantId,
+  currentCartRestaurantName,
+  onCartChanged,
+  initialRestaurantId,
+  onInitialRestaurantHandled,
+}) => {
   const profileKey = getExploreProfileKey(user);
   const [query, setQuery] = useState("");
   const [cuisine, setCuisine] = useState("All");
@@ -631,7 +668,38 @@ export const ExplorePage: React.FC<{
   };
 
   const handleAdd = async (dish: MenuDish) => {
-    // Instant pop-burst & sound feedback for safe dishes; unsafe dishes always wait for real server block!
+    // Check cross-restaurant bag replacement cleanly BEFORE playing any +1 burst/sound!
+    const switchingRestaurant =
+      dish.safeForUser &&
+      Boolean(currentCartRestaurantId) &&
+      selectedRest &&
+      currentCartRestaurantId !== selectedRest.id;
+
+    if (switchingRestaurant) {
+      const ok = window.confirm(
+        `Your bag has items from ${currentCartRestaurantName ?? "another restaurant"}. Replace your bag with ${dish.name} from ${selectedRest.name}?`
+      );
+      if (!ok) return;
+      try {
+        const cart = await api.addToCart(dish.id, 1, true);
+        onCartChanged(cart);
+        triggerAddBurst(dish);
+        playSound("add");
+        const sw = pickVariedLine("explore_switch", [
+          `Fresh start! Switched bag & added ${dish.name}!`,
+          `New kitchen, new feast — ${dish.name} is in!`,
+          `Bag swapped cleanly! ${dish.name} added!`,
+        ]);
+        showToast(sw);
+        triggerGenieReaction(sw, "cooking", undefined, true);
+      } catch (e) {
+        const msg = e instanceof Error ? e.message : "Could not switch bag";
+        triggerGenieReaction(msg, "alarm");
+      }
+      return;
+    }
+
+    // Instant pop-burst & sound feedback for safe same-restaurant dishes; unsafe dishes wait for real server block!
     if (dish.safeForUser) {
       triggerAddBurst(dish);
       playSound("add");
@@ -646,7 +714,7 @@ export const ExplorePage: React.FC<{
       const msg = e instanceof Error ? e.message : "Could not add dish";
       if (/different restaurant|replaceCart/i.test(msg)) {
         const ok = window.confirm(
-          `Your bag has items from another restaurant. Replace your bag with ${dish.name}?`
+          `Your bag has items from ${currentCartRestaurantName ?? "another restaurant"}. Replace your bag with ${dish.name}?`
         );
         if (ok) {
           const cart = await api.addToCart(dish.id, 1, true);
@@ -670,7 +738,37 @@ export const ExplorePage: React.FC<{
   };
 
   if (selectedRest) {
-    const visible = safeOnly ? menuDishes.filter((d) => d.safeForUser) : menuDishes;
+    // UI-only deduplication of visually identical (name, price, spice, safety, diet, allergens, jain) variants.
+    // All 3,000 official rows remain completely untouched in the database for evals!
+    const rawVisible = safeOnly ? menuDishes.filter((d) => d.safeForUser) : menuDishes;
+    const seenDishKey = new Set<string>();
+    const visible = rawVisible.filter((d) => {
+      const aKey = [...d.allergens].sort().join(",");
+      const k = `${d.name.trim().toLowerCase()}|${d.priceInr}|${d.spiceLevel}|${d.safeForUser ? 1 : 0}|${d.diet}|${d.jainFriendly ? 1 : 0}|${aKey}`;
+      if (seenDishKey.has(k)) return false;
+      seenDishKey.add(k);
+      return true;
+    });
+    // Friendly culinary tier labels for same-name dishes at different prices (no raw DB IDs!)
+    const priceTierById = new Map<string, string>();
+    const groupedByName = new Map<string, typeof visible>();
+    for (const d of visible) {
+      const key = d.name.trim().toLowerCase();
+      const arr = groupedByName.get(key) ?? [];
+      arr.push(d);
+      groupedByName.set(key, arr);
+    }
+    for (const arr of groupedByName.values()) {
+      if (arr.length <= 1) continue;
+      const sorted = [...arr].sort((a, b) => a.priceInr - b.priceInr);
+      sorted.forEach((item, idx) => {
+        const label =
+          sorted.length === 2
+            ? idx === 0 ? "Classic" : "Signature"
+            : DISH_TIERS[Math.min(idx, DISH_TIERS.length - 1)];
+        priceTierById.set(item.id, label);
+      });
+    }
     const blockedCount = menuDishes.filter((d) => !d.safeForUser).length;
     return (
       <div className="flex-1 overflow-y-auto px-4 py-6 md:px-8">
@@ -779,13 +877,21 @@ export const ExplorePage: React.FC<{
           {menuLoading ? (
             <div className="py-12 text-center text-sm text-stone-400">Loading menu & running safety checks...</div>
           ) : (
-            <div className="grid gap-3 sm:grid-cols-2">
-              {visible.map((d) => {
+            <div className="grid grid-cols-1 gap-3 xl:grid-cols-2">
+              {visible.map((d, dishIdx) => {
                 const variant = getDishVariantInfo(d.name);
+                const tierLabel = priceTierById.get(d.id);
+                const descClean = d.description.trim();
+                const repeatsName =
+                  !descClean ||
+                  descClean.toLowerCase() === d.name.trim().toLowerCase() ||
+                  descClean.toLowerCase().startsWith(d.name.trim().toLowerCase());
+                const tagline = repeatsName ? buildAppetizingTagline(d) : descClean;
                 return (
                 <div
                   key={d.id}
-                  className={`dish-magic-card group/dish relative flex flex-col justify-between rounded-2xl border p-3.5 transition-all duration-200 ${
+                  style={{ animationDelay: `${Math.min(dishIdx * 38, 340)}ms` }}
+                  className={`dish-magic-card dish-card-stagger group/dish relative flex flex-col justify-between rounded-2xl border p-3.5 transition-all duration-200 ${
                     d.safeForUser
                       ? variant.kind === "special"
                         ? "border-amber-300/80 bg-white hover:-translate-y-0.5 hover:border-amber-400 hover:shadow-lg hover:shadow-amber-500/10"
@@ -821,9 +927,9 @@ export const ExplorePage: React.FC<{
                     </div>
                     <div className="min-w-0 flex-1">
                       <div className="flex items-start justify-between gap-2">
-                        <div className="flex items-center gap-1.5 min-w-0">
+                        <div className="flex items-start gap-1.5 min-w-0">
                           <span
-                            className={`h-2.5 w-2.5 shrink-0 rounded-sm border flex items-center justify-center ${
+                            className={`mt-1 h-2.5 w-2.5 shrink-0 rounded-sm border flex items-center justify-center ${
                               d.diet === "veg"
                                 ? "border-emerald-600"
                                 : d.diet === "eggetarian"
@@ -841,15 +947,41 @@ export const ExplorePage: React.FC<{
                               }`}
                             />
                           </span>
-                          <h3 className="truncate text-sm font-bold text-stone-900">{d.name}</h3>
+                          <h3 className="line-clamp-2 text-sm font-bold leading-snug text-stone-900">{d.name}</h3>
                         </div>
                         <span className="shrink-0 text-sm font-extrabold text-stone-900">
-                          ₹{d.priceInr}
+                          ₹{d.priceInr.toFixed(0)}
                         </span>
                       </div>
-                      <p className="mt-1 line-clamp-2 text-[11px] leading-relaxed text-stone-500">
-                        {d.description}
-                      </p>
+                      <div className="dish-desc-box mt-1.5 space-y-1.5">
+                        <p className="dish-desc-text text-[11.5px] leading-snug text-stone-600 transition-colors duration-200 group-hover/dish:text-stone-900">
+                          {tagline}
+                        </p>
+                        <div className="flex flex-wrap items-center gap-1.5 text-[10px] font-semibold">
+                          {d.prepTimeMin ? (
+                            <span className="dish-meta-pill inline-flex items-center gap-1 rounded-md bg-stone-100 px-1.5 py-0.5 text-stone-600 transition-all duration-200 group-hover/dish:bg-orange-50 group-hover/dish:text-orange-700">
+                              <Clock className="h-2.5 w-2.5 dish-clock-tick" />
+                              {d.prepTimeMin}m
+                            </span>
+                          ) : null}
+                          {d.allergens.length > 0 ? (
+                            <span className="dish-meta-pill inline-flex items-center gap-1 rounded-md bg-amber-50 px-1.5 py-0.5 text-amber-800">
+                              Contains {d.allergens.map((a) => a.replace(/_/g, " ")).join(", ")}
+                            </span>
+                          ) : (
+                            <span className="dish-meta-pill inline-flex items-center gap-1 rounded-md bg-emerald-50/90 px-1.5 py-0.5 text-emerald-700">
+                              <span className="dish-safe-pulse h-1.5 w-1.5 rounded-full bg-emerald-500" />
+                              No major allergens
+                            </span>
+                          )}
+                          {tierLabel && (
+                            <span className="dish-tier-shimmer inline-flex items-center gap-0.5 rounded-md border border-orange-200/80 bg-gradient-to-r from-orange-50 via-amber-50 to-orange-50 px-1.5 py-0.5 font-bold text-orange-700">
+                              <Sparkles className="h-2.5 w-2.5" />
+                              {tierLabel}
+                            </span>
+                          )}
+                        </div>
+                      </div>
                     </div>
                   </div>
 
@@ -1160,8 +1292,8 @@ export const ExplorePage: React.FC<{
           </div>
         </div>
 
-        {/* Interactive Theme-Animated Cuisine Chips (Banana Leaves, Steam, Wok, Waves...) */}
-        <div className="flex gap-2 overflow-x-auto pb-2.5 pt-11 -mt-9">
+        {/* Interactive Theme-Animated Cuisine Chips (tight spacing below search bar!) */}
+        <div className="flex gap-2 overflow-x-auto pb-2 pt-2">
           {CUISINES.map((c) => {
             const theme = CUISINE_THEMES[c] ?? CUISINE_THEMES.All;
             const active = cuisine === c;

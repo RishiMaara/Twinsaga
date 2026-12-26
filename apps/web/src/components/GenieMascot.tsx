@@ -77,13 +77,21 @@ export function detectGenieMood(params: {
 
   // Deterministic event/guardrail signals first
   if (params.hasOrderPlaced) return "celebrate";
-  if (params.hasBlocked) return "alarm";
+  const t = (params.text ?? "").toLowerCase().trim();
+  // Only show panicked red "Blocked!" when the assistant actually refused/blocked (or found zero options),
+  // NEVER during a browsing turn that showed valid restaurant alternatives!
+  if (
+    params.hasBlocked &&
+    (params.hasPreview === false && !params.hasRestaurants ||
+      /\b(couldn'?t add|cannot add|cannot proceed|blocked|violat\w*|unsafe|refused)\b/i.test(t))
+  ) {
+    return "alarm";
+  }
   if (params.hasInjection) return "shield";
   if (params.hasHighValue) return "money";
   if (params.isError) return "sad";
 
-  const t = (params.text ?? "").toLowerCase().trim();
-  if (!t) return "idle";
+  if (!t) return params.hasRestaurants ? "detective" : "idle";
 
   const endsWithQuestion = /\?\s*["')]*$/.test(t);
 
@@ -185,6 +193,8 @@ export const GenieMascot: React.FC<{
 
         <svg
           viewBox="0 0 100 100"
+          aria-hidden="true"
+          className="h-full w-full select-none pointer-events-none"
           width={Math.round(size * 0.92)}
           height={Math.round(size * 0.92)}
           aria-label={`Genie expression: ${meta.label}`}
@@ -465,6 +475,9 @@ export interface GenieReactionPayload {
   message: string;
   mood: GenieMood;
   id: number;
+  undoLabel?: string;
+  onUndo?: () => void;
+  durationMs?: number;
 }
 
 const GENIE_REACT_EVENT = "twiggy:genie-react";
@@ -485,7 +498,8 @@ export function triggerGenieReaction(
   message: string,
   mood: GenieMood = "celebrate",
   soundOverride?: SoundKind,
-  silent = false
+  silent = false,
+  options?: { undoLabel?: string; onUndo?: () => void; durationMs?: number }
 ): void {
   if (typeof window === "undefined") return;
   if (!silent) {
@@ -507,7 +521,14 @@ export function triggerGenieReaction(
   reactSeq += 1;
   window.dispatchEvent(
     new CustomEvent<GenieReactionPayload>(GENIE_REACT_EVENT, {
-      detail: { message, mood, id: reactSeq },
+      detail: {
+        message,
+        mood,
+        id: reactSeq,
+        undoLabel: options?.undoLabel,
+        onUndo: options?.onUndo,
+        durationMs: options?.durationMs,
+      },
     })
   );
 }
@@ -522,7 +543,8 @@ export const GenieReactionToast: React.FC = () => {
       if (!detail) return;
       setReaction(detail);
       if (timer) window.clearTimeout(timer);
-      timer = window.setTimeout(() => setReaction(null), 3200);
+      const ttl = detail.durationMs ?? (detail.onUndo ? 5000 : 3200);
+      timer = window.setTimeout(() => setReaction(null), ttl);
     };
     window.addEventListener(GENIE_REACT_EVENT, handler);
     return () => {
@@ -532,11 +554,12 @@ export const GenieReactionToast: React.FC = () => {
   }, []);
 
   if (!reaction) return null;
+  const ttl = reaction.durationMs ?? (reaction.onUndo ? 5000 : 3200);
 
   return (
     <div
       key={reaction.id}
-      className="animate-group-pop fixed bottom-20 right-4 z-[70] flex max-w-xs items-center gap-3 rounded-2xl border border-orange-200/90 bg-white/95 px-3.5 py-2.5 shadow-xl shadow-stone-900/15 backdrop-blur md:bottom-6 md:right-6"
+      className="animate-group-pop fixed bottom-20 right-4 z-[70] flex max-w-sm items-center gap-3 overflow-hidden rounded-2xl border border-orange-200/90 bg-white/95 px-3.5 py-2.5 shadow-xl shadow-stone-900/15 backdrop-blur md:bottom-6 md:right-6"
       role="status"
       aria-live="polite"
     >
@@ -547,6 +570,20 @@ export const GenieReactionToast: React.FC = () => {
         </div>
         <div className="text-xs font-bold leading-snug text-stone-800">{reaction.message}</div>
       </div>
+      {reaction.onUndo && (
+        <button
+          type="button"
+          onClick={() => {
+            const fn = reaction.onUndo;
+            setReaction(null);
+            playSound("add");
+            fn?.();
+          }}
+          className="shrink-0 rounded-xl bg-stone-900 px-2.5 py-1.5 text-[11px] font-extrabold text-white shadow-sm transition hover:bg-orange-600 active:scale-95"
+        >
+          {reaction.undoLabel ?? "Undo"}
+        </button>
+      )}
       <button
         type="button"
         onClick={() => setReaction(null)}
@@ -555,6 +592,13 @@ export const GenieReactionToast: React.FC = () => {
       >
         ✕
       </button>
+      {reaction.onUndo && (
+        <span
+          aria-hidden="true"
+          className="undo-countdown-bar pointer-events-none absolute bottom-0 left-0 h-0.5 bg-gradient-to-r from-orange-500 to-amber-400"
+          style={{ animationDuration: `${ttl}ms` }}
+        />
+      )}
     </div>
   );
 };

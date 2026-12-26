@@ -207,7 +207,7 @@ export const VoiceControl: React.FC<{
         >
           <VoiceWaveBars active={prefs.enabled} speaking={isSpeaking} />
           <span className="hidden sm:inline">
-            {isSpeaking ? "Stop" : prefs.enabled ? toneMeta.label : "Voice"}
+            {isSpeaking ? "Stop" : prefs.enabled ? `Voice: ${toneMeta.label}` : "Voice"}
           </span>
           {!isSpeaking && !prefs.enabled && (
             <Sparkles className="hidden h-3 w-3 text-orange-400 sm:inline" />

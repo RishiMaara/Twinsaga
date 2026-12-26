@@ -724,3 +724,98 @@ html[data-theme="dark"] .explore-city-scrim {
   opacity: 0;
   transform: translate(-10px, 18px) rotate(-65deg) scale(0.55);
 }
+
+/* ── 5s Undo Toast Countdown Progress Bar ─────────────────────────────────── */
+@keyframes undo-shrink {
+  from { width: 100%; }
+  to { width: 0%; }
+}
+.undo-countdown-bar {
+  width: 100%;
+  animation-name: undo-shrink;
+  animation-timing-function: linear;
+  animation-fill-mode: forwards;
+}
+
+/* ── Dish Menu Card Description & Metadata Micro-Animations ───────────────── */
+@keyframes dish-card-reveal {
+  from {
+    opacity: 0;
+    transform: translateY(10px) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+@keyframes dish-safe-glow {
+  0%, 100% { transform: scale(1); opacity: 0.9; box-shadow: 0 0 0 0 rgba(16, 185, 129, 0.45); }
+  50% { transform: scale(1.2); opacity: 1; box-shadow: 0 0 0 4px rgba(16, 185, 129, 0); }
+}
+@keyframes dish-tier-sheen {
+  0% { background-position: 0% 50%; }
+  50% { background-position: 100% 50%; }
+  100% { background-position: 0% 50%; }
+}
+.dish-card-stagger {
+  animation: dish-card-reveal 0.34s cubic-bezier(0.22, 1, 0.36, 1) backwards;
+}
+.dish-desc-text {
+  transition: transform 0.22s ease, color 0.22s ease;
+}
+.group\/dish:hover .dish-desc-text {
+  transform: translateX(2px);
+}
+.dish-meta-pill {
+  transition: transform 0.2s cubic-bezier(0.34, 1.4, 0.64, 1), background-color 0.2s ease, color 0.2s ease;
+}
+.group\/dish:hover .dish-meta-pill:nth-child(1) {
+  transform: translateY(-1px);
+  transition-delay: 0ms;
+}
+.group\/dish:hover .dish-meta-pill:nth-child(2) {
+  transform: translateY(-1px);
+  transition-delay: 35ms;
+}
+.group\/dish:hover .dish-tier-shimmer {
+  transform: translateY(-1px) scale(1.03);
+  transition-delay: 70ms;
+}
+.group\/dish:hover .dish-clock-tick {
+  transform: rotate(-18deg);
+  transition: transform 0.25s cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+.dish-clock-tick {
+  transition: transform 0.25s ease;
+}
+.dish-safe-pulse {
+  animation: dish-safe-glow 2.4s ease-in-out infinite;
+}
+.dish-tier-shimmer {
+  background-size: 200% 200%;
+  animation: dish-tier-sheen 3.8s ease infinite;
+  transition: transform 0.22s cubic-bezier(0.34, 1.4, 0.64, 1);
+}
+html[data-theme="dark"] .dish-desc-text {
+  color: rgba(231, 229, 228, 0.78);
+}
+html[data-theme="dark"] .group\/dish:hover .dish-desc-text {
+  color: #fff7ed;
+}
+html[data-theme="dark"] .dish-tier-shimmer {
+  background: linear-gradient(90deg, rgba(154, 52, 18, 0.45), rgba(180, 83, 9, 0.55), rgba(154, 52, 18, 0.45));
+  border-color: rgba(251, 146, 60, 0.45);
+  color: #fed7aa;
+}
+html[data-theme="dark"] .dish-meta-pill.bg-stone-100 {
+  background-color: rgba(255, 255, 255, 0.08);
+  color: #e7e5e4;
+}
+html[data-theme="dark"] .dish-meta-pill.bg-emerald-50\/90 {
+  background-color: rgba(6, 78, 59, 0.45);
+  color: #6ee7b7;
+}
+html[data-theme="dark"] .dish-meta-pill.bg-amber-50 {
+  background-color: rgba(120, 53, 15, 0.45);
+  color: #fcd34d;
+}

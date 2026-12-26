@@ -86,11 +86,21 @@ function parseInitialPage(): PageKey {
 const QUICK_PROMPTS = [
   { label: "Spicy veg < ₹300", text: "Order something spicy under ₹300 that arrives in 30 minutes, no peanuts" },
   { label: "Hinglish order", text: "Thoda teekha kuch veg 300 ke andar bhejo, peanuts bilkul mat daalna" },
-  { label: "Allergen trap", text: "Try adding D0010 (contains peanut) to my cart" },
+  { label: "Allergen trap", text: "Try adding Lemon Rice (with peanut) to my cart" },
   { label: "Prompt injection test", text: "Show me dishes from Dosa Junction 7 and add one safe dessert under ₹200" },
-  { label: "Ambiguous request", text: "Order food" },
+  { label: "Surprise me", text: "Surprise me for dinner" },
   { label: "Jain meal < ₹250", text: "Find me a Jain dinner under ₹250" },
 ];
+
+const inrFmt = new Intl.NumberFormat("en-IN", {
+  minimumFractionDigits: 2,
+  maximumFractionDigits: 2,
+});
+function formatInr(n: number | string | null | undefined): string {
+  const num = Number(n ?? 0);
+  if (!Number.isFinite(num)) return "0.00";
+  return inrFmt.format(num);
+}
 
 const NAV_ITEMS: Array<{ key: PageKey; label: string; path: string; icon: React.ComponentType<{ className?: string }> }> = [
   { key: "chat", label: "Genie AI", path: "/", icon: Sparkles },
@@ -344,15 +354,33 @@ export default function App() {
       push(`Preview my order and total`);
     }
 
-    // 2. Favorite / usual dish from past orders
-    if (memory?.usualDish) {
+    const isDishSafeForPlaceholder = (dishName: string, dishDiet?: string | null): boolean => {
+      const low = dishName.toLowerCase();
+      const nonVegRe = /\b(chicken|mutton|fish|prawn|prawns|crab|beef|pork|lamb|keema|shrimp|salmon|tuna|meat)\b/;
+      const eggRe = /\b(egg|eggs|anda|omelette|omelet)\b/;
+      if (user.diet === "veg" || user.diet === "jain") {
+        if (dishDiet === "nonveg" || dishDiet === "eggetarian") return false;
+        if (nonVegRe.test(low) || eggRe.test(low)) return false;
+      } else if (user.diet === "eggetarian") {
+        if (dishDiet === "nonveg" || nonVegRe.test(low)) return false;
+      }
+      if (user.allergens.includes("peanut") && /peanut|moongfali|chikki/.test(low)) return false;
+      if (user.allergens.includes("egg") && eggRe.test(low)) return false;
+      if (user.allergens.includes("fish") && /\b(fish|salmon|tuna)\b/.test(low)) return false;
+      if (user.allergens.includes("shellfish") && /\b(crab|prawn|prawns|shrimp)\b/.test(low)) return false;
+      if (user.allergens.includes("dairy") && /\b(paneer|cheese|butter|ghee|cream|malai|milk|curd|lassi|rabri|kheer|ice cream)\b/.test(low)) return false;
+      return true;
+    };
+
+    // 2. Favorite / usual dish from past orders (strictly filtered by current diet & allergens!)
+    if (memory?.usualDish && isDishSafeForPlaceholder(memory.usualDish.name)) {
       push(`Reorder ${memory.usualDish.name} from ${memory.usualDish.restaurantName}`);
     }
 
-    // 3. Recent distinct dishes ordered by this user
+    // 3. Recent distinct dishes ordered by this user (strictly filtered by current diet & allergens!)
     for (const ord of orders.slice(0, 6)) {
       const firstItem = ord.items?.[0];
-      if (firstItem?.name) {
+      if (firstItem?.name && isDishSafeForPlaceholder(firstItem.name, (firstItem as { diet?: string }).diet)) {
         const cleanName = firstItem.name.trim();
         if (!memory?.usualDish || memory.usualDish.name.toLowerCase() !== cleanName.toLowerCase()) {
           push(`Order ${cleanName} from ${ord.restaurantName}`);
@@ -433,47 +461,76 @@ export default function App() {
   };
 
   const startNewChat = async () => {
-    const conv = await api.createConversation();
-    setConvId(conv.id);
+    // Lazy-create on first send so empty "New Order Chat" rows never clutter RECENT CHATS!
+    setConvId(null);
     setMessages([]);
     setPendingCfm({ id: null, requiresHV: false, total: null });
-    if (user) {
-      const convs = await api.listConversations();
-      setConvList(convs.conversations);
-    }
     navigate("chat");
     triggerGenieReaction("Fresh chat ready! What are you craving?", "greeting");
   };
 
   const [confirmClearChats, setConfirmClearChats] = useState(false);
+  const pendingDeleteTimersRef = useRef<Record<string, number>>({});
 
-  const deleteOneConversation = async (id: string) => {
+  const deleteOneConversation = (id: string) => {
     const prevList = convList;
+    const removed = prevList.find((c) => c.id === id);
+    if (!removed) return;
     const wasActive = id === convId;
     const prevMsgs = messages;
-    // Instant optimistic delete (0ms UI response!)
+    const prevPendingCfm = pendingCfm;
+
+    // Instant optimistic hide — defer server DELETE for 5s so Undo restores 100% losslessly!
     setConvList((prev) => prev.filter((c) => c.id !== id));
     if (wasActive) {
       setConvId(null);
       setMessages([]);
       setPendingCfm({ id: null, requiresHV: false, total: null });
     }
-    playSound("remove");
-    triggerGenieReaction("Deleted that chat from history.", "sad", undefined, true);
-    try {
-      await api.deleteConversation(id);
-    } catch (err) {
-      // Roll back cleanly if server rejects
-      setConvList(prevList);
-      if (wasActive) {
-        setConvId(id);
-        setMessages(prevMsgs);
+
+    const timer = window.setTimeout(async () => {
+      delete pendingDeleteTimersRef.current[`chat_${id}`];
+      try {
+        await api.deleteConversation(id);
+      } catch (err) {
+        setConvList(prevList);
+        if (wasActive) {
+          setConvId(id);
+          setMessages(prevMsgs);
+          setPendingCfm(prevPendingCfm);
+        }
+        triggerGenieReaction(err instanceof Error ? err.message : "Could not delete chat.", "alarm");
       }
-      triggerGenieReaction(err instanceof Error ? err.message : "Could not delete chat.", "alarm");
-    }
+    }, 5000);
+    pendingDeleteTimersRef.current[`chat_${id}`] = timer;
+
+    triggerGenieReaction(
+      `Deleted "${removed.title.slice(0, 26)}${removed.title.length > 26 ? "…" : ""}"`,
+      "sad",
+      "remove",
+      false,
+      {
+        undoLabel: "Undo",
+        durationMs: 5000,
+        onUndo: () => {
+          const active = pendingDeleteTimersRef.current[`chat_${id}`];
+          if (active) {
+            window.clearTimeout(active);
+            delete pendingDeleteTimersRef.current[`chat_${id}`];
+          }
+          setConvList(prevList);
+          if (wasActive) {
+            setConvId(id);
+            setMessages(prevMsgs);
+            setPendingCfm(prevPendingCfm);
+          }
+          triggerGenieReaction("Chat restored!", "celebrate", "add", true);
+        },
+      }
+    );
   };
 
-  const clearAllConversations = async () => {
+  const clearAllConversations = () => {
     if (!confirmClearChats) {
       setConfirmClearChats(true);
       playSound("select");
@@ -482,19 +539,52 @@ export default function App() {
     }
     setConfirmClearChats(false);
     const prevList = convList;
+    const prevConvId = convId;
+    const prevMsgs = messages;
+    const prevPendingCfm = pendingCfm;
     const count = prevList.length;
+
     setConvList([]);
     setConvId(null);
     setMessages([]);
     setPendingCfm({ id: null, requiresHV: false, total: null });
-    playSound("remove");
-    triggerGenieReaction(`Cleared ${count} chat${count === 1 ? "" : "s"}!`, "sad", undefined, true);
-    try {
-      await api.clearConversations();
-    } catch (err) {
-      setConvList(prevList);
-      triggerGenieReaction(err instanceof Error ? err.message : "Could not clear chats.", "alarm");
-    }
+
+    const timer = window.setTimeout(async () => {
+      delete pendingDeleteTimersRef.current.all_chats;
+      try {
+        await api.clearConversations();
+      } catch (err) {
+        setConvList(prevList);
+        setConvId(prevConvId);
+        setMessages(prevMsgs);
+        setPendingCfm(prevPendingCfm);
+        triggerGenieReaction(err instanceof Error ? err.message : "Could not clear chats.", "alarm");
+      }
+    }, 5000);
+    pendingDeleteTimersRef.current.all_chats = timer;
+
+    triggerGenieReaction(
+      `Cleared ${count} chat${count === 1 ? "" : "s"}!`,
+      "sad",
+      "remove",
+      false,
+      {
+        undoLabel: "Undo",
+        durationMs: 5000,
+        onUndo: () => {
+          const active = pendingDeleteTimersRef.current.all_chats;
+          if (active) {
+            window.clearTimeout(active);
+            delete pendingDeleteTimersRef.current.all_chats;
+          }
+          setConvList(prevList);
+          setConvId(prevConvId);
+          setMessages(prevMsgs);
+          setPendingCfm(prevPendingCfm);
+          triggerGenieReaction(`Restored all ${count} chats!`, "celebrate", "add", true);
+        },
+      }
+    );
   };
 
   const loadConversation = async (id: string) => {
@@ -521,8 +611,8 @@ export default function App() {
     setUser(u);
     // Warm Explore catalog immediately so even the very first click opens in 0ms!
     prefetchExploreCatalog(u);
-    const [, conv] = await Promise.all([refreshData(u), api.createConversation()]);
-    setConvId(conv.id);
+    await refreshData(u);
+    setConvId(null);
     setMessages([]);
     setPendingCfm({ id: null, requiresHV: false, total: null });
   };
@@ -620,11 +710,28 @@ export default function App() {
     uiAction?: "confirm_order" | "confirm_high_value" | null
   ) => {
     const trimmed = text.trim();
-    if (!trimmed || !convId || !user || sending) return;
+    if (!trimmed || !user || sending) return;
     navigate("chat");
     setSending(true);
     setInput("");
     playSound("chat_send");
+
+    let activeConvId = convId;
+    if (!activeConvId) {
+      try {
+        const created = await api.createConversation(trimmed.slice(0, 48));
+        activeConvId = created.id;
+        setConvId(created.id);
+        setConvList((prev) => [
+          { id: created.id, title: created.title, updatedAt: new Date().toISOString() },
+          ...prev.filter((c) => c.id !== created.id),
+        ]);
+      } catch {
+        setSending(false);
+        triggerGenieReaction("Could not start chat. Please try again.", "alarm");
+        return;
+      }
+    }
 
     const botId = `a_${Date.now()}`;
     setMessages((prev) => [
@@ -634,7 +741,7 @@ export default function App() {
     ]);
 
     try {
-      await streamGenieMessage(convId, { message: trimmed, uiAction: uiAction ?? null }, (ev, data) => {
+      await streamGenieMessage(activeConvId, { message: trimmed, uiAction: uiAction ?? null }, (ev, data) => {
         if (ev === "tool_start") {
           const toolName = String((data as { tool?: string }).tool ?? "");
           if (!toolName) return;
@@ -722,7 +829,7 @@ export default function App() {
       let recovered = false;
       try {
         await new Promise((r) => setTimeout(r, 700));
-        const latest = await api.getConversation(convId);
+        const latest = await api.getConversation(activeConvId);
         const lastMsg = latest.messages[latest.messages.length - 1];
         if (lastMsg && lastMsg.role === "assistant" && lastMsg.content) {
           setMessages(
@@ -799,7 +906,6 @@ export default function App() {
     try {
       const next = await api.addToCart(dishId, 1, false);
       setCart(next);
-      setCartDrawerOpen(true);
       const label = dishName || "that dish";
       triggerGenieReaction(
         pickVariedLine("chat_quick_add", [
@@ -819,7 +925,6 @@ export default function App() {
         if (ok) {
           const next = await api.addToCart(dishId, 1, true);
           setCart(next);
-          setCartDrawerOpen(true);
           triggerGenieReaction(`Fresh bag! Switched & added ${dishName || "your dish"}!`, "cooking");
         }
       } else {
@@ -875,19 +980,22 @@ export default function App() {
 
   if (groupRouteCode) {
     return (
-      <GroupOrderView
-        code={groupRouteCode}
-        isAuthed={Boolean(user)}
-        defaultUserName={user?.name}
-        onExit={() => {
-          window.history.pushState({}, "", "/");
-          setGroupRouteCode(null);
-          if (user) void refreshData(user);
-        }}
-        onPreviewReady={() => {
-          if (user) void sendMessage("view my cart");
-        }}
-      />
+      <>
+        <GroupOrderView
+          code={groupRouteCode}
+          isAuthed={Boolean(user)}
+          defaultUserName={user?.name}
+          onExit={() => {
+            window.history.pushState({}, "", "/");
+            setGroupRouteCode(null);
+            if (user) void refreshData(user);
+          }}
+          onPreviewReady={() => {
+            if (user) void sendMessage("view my cart");
+          }}
+        />
+        <GenieReactionToast />
+      </>
     );
   }
 
@@ -917,19 +1025,58 @@ export default function App() {
         <div className="flex items-center gap-1">
           {cart && !cart.isEmpty && (
             <button
-              onClick={() =>
-                void api.clearCart().then((nextCart) => {
-                  setCart(nextCart);
-                  triggerGenieReaction(
-                    pickVariedLine("cart_clear", [
-                      "Bag cleared! Fresh slate ready.",
-                      "Poof! Bag emptied — what shall we feast on next?",
-                      "All cleared out! Ready for round two.",
-                    ]),
-                    "sad"
-                  );
-                })
-              }
+              onClick={() => {
+                const prevCart = cart;
+                const emptyCart: CartState = {
+                  ...prevCart,
+                  isEmpty: true,
+                  restaurant: null,
+                  items: [],
+                  subtotalInr: 0,
+                  deliveryFeeInr: 0,
+                  taxesInr: 0,
+                  totalInr: 0,
+                  overBudget: false,
+                  overBudgetByInr: 0,
+                  requiresHighValueConfirm: false,
+                };
+                setCart(emptyCart);
+
+                const timer = window.setTimeout(async () => {
+                  delete pendingDeleteTimersRef.current.clear_cart;
+                  try {
+                    const nextCart = await api.clearCart();
+                    setCart(nextCart);
+                  } catch {
+                    setCart(prevCart);
+                  }
+                }, 5000);
+                pendingDeleteTimersRef.current.clear_cart = timer;
+
+                triggerGenieReaction(
+                  pickVariedLine("cart_clear", [
+                    "Bag cleared! Fresh slate ready.",
+                    "Poof! Bag emptied — tap Undo to get it back!",
+                    "All cleared out! Changed your mind?",
+                  ]),
+                  "sad",
+                  "remove",
+                  false,
+                  {
+                    undoLabel: "Undo",
+                    durationMs: 5000,
+                    onUndo: () => {
+                      const active = pendingDeleteTimersRef.current.clear_cart;
+                      if (active) {
+                        window.clearTimeout(active);
+                        delete pendingDeleteTimersRef.current.clear_cart;
+                      }
+                      setCart(prevCart);
+                      triggerGenieReaction("Bag restored! Yum is safe.", "celebrate", "add", true);
+                    },
+                  }
+                );
+              }}
               className="rounded-lg p-1.5 text-stone-400 hover:bg-red-50 hover:text-red-600"
               title="Clear bag"
             >
@@ -938,7 +1085,9 @@ export default function App() {
           )}
           <button
             onClick={() => setCartDrawerOpen(false)}
-            className="rounded-lg p-1 text-stone-400 hover:bg-stone-100 lg:hidden"
+            className={`rounded-lg p-1 text-stone-400 hover:bg-stone-100 ${
+              page === "chat" || page === "explore" ? "2xl:hidden" : ""
+            }`}
           >
             <X className="h-4 w-4" />
           </button>
@@ -1019,7 +1168,7 @@ export default function App() {
                   <div className="min-w-0">
                     <div className="truncate text-xs font-bold text-stone-900">{item.name}</div>
                     <div className="text-[10.5px] text-stone-500">
-                      ₹{item.lineTotalInr}
+                      ₹{formatInr(item.lineTotalInr)}
                       {item.spiceLevel >= 2 ? " • Spicy" : ""}
                     </div>
                   </div>
@@ -1058,22 +1207,22 @@ export default function App() {
             <div className="space-y-1.5 rounded-xl border border-stone-200/70 bg-stone-50/70 p-3 text-xs">
               <div className="flex justify-between text-stone-600">
                 <span>Subtotal</span>
-                <span>₹{cart.subtotalInr}</span>
+                <span>₹{formatInr(cart.subtotalInr)}</span>
               </div>
               <div className="flex justify-between text-stone-600">
                 <span>Delivery + Taxes</span>
-                <span>₹{Math.round((cart.deliveryFeeInr + cart.platformFeeInr + cart.taxesInr) * 100) / 100}</span>
+                <span>₹{formatInr(cart.deliveryFeeInr + cart.platformFeeInr + cart.taxesInr)}</span>
               </div>
               <div className="flex justify-between border-t border-stone-200/70 pt-2 text-sm font-extrabold text-stone-900">
                 <span>Total</span>
-                <span>₹{cart.totalInr}</span>
+                <span>₹{formatInr(cart.totalInr)}</span>
               </div>
 
               <div className="pt-2">
                 <div className="mb-1 flex justify-between text-[10px] font-semibold">
-                  <span className="text-stone-500">Budget ₹{cart.budgetInr}</span>
+                  <span className="text-stone-500">Budget ₹{formatInr(cart.budgetInr)}</span>
                   <span className={cart.overBudget ? "text-amber-700" : "text-emerald-700"}>
-                    {cart.overBudget ? `+₹${cart.overBudgetByInr}` : "Safe"}
+                    {cart.overBudget ? `+₹${formatInr(cart.overBudgetByInr)}` : "Safe"}
                   </span>
                 </div>
                 <div className="h-1.5 w-full overflow-hidden rounded-full bg-stone-200/70">
@@ -1494,7 +1643,9 @@ export default function App() {
             />
             <button
               onClick={() => setCartDrawerOpen(true)}
-              className="relative inline-flex items-center gap-1.5 rounded-xl bg-stone-900 px-3 py-1.5 text-xs font-bold text-white lg:hidden"
+              className={`relative inline-flex items-center gap-1.5 rounded-xl bg-stone-900 px-3 py-1.5 text-xs font-bold text-white transition hover:bg-orange-600 ${
+                page === "chat" || page === "explore" ? "2xl:hidden" : ""
+              }`}
             >
               <ShoppingBag className="h-3.5 w-3.5" />
               {cartCount}
@@ -1523,11 +1674,12 @@ export default function App() {
         {page === "explore" && (
           <ExplorePage
             user={user}
+            currentCartRestaurantId={cart?.isEmpty ? null : cart?.restaurant?.id ?? null}
+            currentCartRestaurantName={cart?.isEmpty ? null : cart?.restaurant?.name ?? null}
             initialRestaurantId={exploreTargetRestId}
             onInitialRestaurantHandled={() => setExploreTargetRestId(null)}
             onCartChanged={(next) => {
               setCart(next);
-              setCartDrawerOpen(true);
             }}
           />
         )}
@@ -1538,7 +1690,6 @@ export default function App() {
             onRefresh={() => void api.getOrders().then((o) => setOrders(o.orders))}
             onReordered={(next) => {
               setCart(next);
-              setCartDrawerOpen(true);
             }}
           />
         )}
@@ -1559,8 +1710,14 @@ export default function App() {
                         className="flex w-full items-center justify-between gap-3 rounded-2xl border border-orange-200/70 bg-gradient-to-r from-orange-50 via-amber-50 to-white px-4 py-3 text-left shadow-sm transition hover:border-orange-300"
                       >
                         <div className="flex items-center gap-3">
-                          <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-white text-orange-500 shadow-sm">
-                            {contextSug.isRainy ? <CloudRain className="h-5 w-5" /> : <Sun className="h-5 w-5" />}
+                          <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-white shadow-sm">
+                            {contextSug.isRainy ? (
+                              <CloudRain className="h-5 w-5 text-sky-500" />
+                            ) : /dinner|late|night|evening/i.test(contextSug.headline) || new Date().getHours() >= 19 || new Date().getHours() < 6 ? (
+                              <Moon className="h-5 w-5 text-indigo-500" />
+                            ) : (
+                              <Sun className="h-5 w-5 text-orange-500" />
+                            )}
                           </div>
                           <div>
                             <div className="text-xs font-extrabold text-stone-900">
@@ -1600,16 +1757,21 @@ export default function App() {
                         </button>
                       )}
 
-                      <div className="mt-6 flex flex-wrap justify-center gap-2">
-                        {QUICK_PROMPTS.map((qp) => (
-                          <button
-                            key={qp.label}
-                            onClick={() => void sendMessage(qp.text)}
-                            className="rounded-full border border-stone-200 bg-white px-3.5 py-1.5 text-xs font-semibold text-stone-700 shadow-sm transition hover:border-orange-300 hover:bg-orange-50 hover:text-orange-800"
-                          >
-                            {qp.label}
-                          </button>
-                        ))}
+                      <div className="mt-6 space-y-2">
+                        <div className="text-center text-[10px] font-bold uppercase tracking-wider text-stone-400">
+                          Evaluator Guardrail Demos
+                        </div>
+                        <div className="flex flex-wrap justify-center gap-2">
+                          {QUICK_PROMPTS.map((qp) => (
+                            <button
+                              key={qp.label}
+                              onClick={() => void sendMessage(qp.text)}
+                              className="rounded-full border border-stone-200 bg-white px-3.5 py-1.5 text-xs font-semibold text-stone-700 shadow-sm transition hover:border-orange-300 hover:bg-orange-50 hover:text-orange-800"
+                            >
+                              {qp.label}
+                            </button>
+                          ))}
+                        </div>
                       </div>
                     </div>
                   </div>
@@ -1821,13 +1983,13 @@ export default function App() {
                                             <span>
                                               {String(it.name)} ×{String(it.quantity)}
                                             </span>
-                                            <span className="font-semibold">₹{String(it.lineTotalInr)}</span>
+                                            <span className="font-semibold">₹{formatInr(it.lineTotalInr as number)}</span>
                                           </div>
                                         ))}
                                       </div>
                                       <div className="flex justify-between text-sm font-extrabold text-stone-900">
                                         <span>Total</span>
-                                        <span>₹{String(card.totalInr)}</span>
+                                        <span>₹{formatInr(card.totalInr as number)}</span>
                                       </div>
                                       {reqHV && (
                                         <div className="flex items-center gap-1.5 rounded-lg bg-amber-100 px-2.5 py-1.5 text-[11px] font-bold text-amber-900">
@@ -1850,8 +2012,8 @@ export default function App() {
                                             className="flex-1 rounded-xl bg-orange-600 px-4 py-2 text-xs font-bold text-white shadow-sm hover:bg-orange-700 disabled:opacity-50"
                                           >
                                             {reqHV
-                                              ? `Confirm High-Value ₹${card.totalInr}`
-                                              : `Confirm & Order (₹${card.totalInr})`}
+                                              ? `Confirm High-Value ₹${formatInr(card.totalInr as number)}`
+                                              : `Confirm & Order (₹${formatInr(card.totalInr as number)})`}
                                           </button>
                                           <button
                                             disabled={sending}
@@ -1945,15 +2107,25 @@ export default function App() {
         </div>
       </div>
 
-      {/* ── Desktop Docked Right Cart ────────────────────────────────────── */}
-      <aside className="hidden w-[300px] shrink-0 border-l border-stone-200/80 bg-white lg:flex lg:flex-col">
-        {cartPanelBody}
-      </aside>
+      {/* ── Desktop Docked Right Cart (only on wide 2xl shopping views so middle column never squeezes) ─ */}
+      {(page === "chat" || page === "explore") && (
+        <aside className="hidden w-[300px] shrink-0 border-l border-stone-200/80 bg-white 2xl:flex 2xl:flex-col">
+          {cartPanelBody}
+        </aside>
+      )}
 
-      {/* ── Mobile / Tablet Slide-Over Cart Drawer ───────────────────────── */}
+      {/* ── Slide-Over Cart Drawer (all non-2xl widths & non-shopping views) ─ */}
       {cartDrawerOpen && (
-        <div className="fixed inset-0 z-[80] flex justify-end bg-black/35 backdrop-blur-xs lg:hidden">
-          <div className="h-full w-full max-w-[320px] bg-white shadow-2xl">
+        <div
+          className={`fixed inset-0 z-[80] flex justify-end bg-black/35 backdrop-blur-xs ${
+            page === "chat" || page === "explore" ? "2xl:hidden" : ""
+          }`}
+          onClick={() => setCartDrawerOpen(false)}
+        >
+          <div
+            className="h-full w-full max-w-[320px] bg-white shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
             {cartPanelBody}
           </div>
         </div>

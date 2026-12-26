@@ -32,29 +32,43 @@ function renderInline(text: string): React.ReactNode[] {
 }
 
 export const RichText: React.FC<{ content: string }> = ({ content }) => {
-  const blocks = content.split(/\n{2,}/);
+  // Split into blocks while keeping clean heading lines independent from following bullets
+  const normalized = content
+    .replace(/\r\n/g, "\n")
+    .replace(/^(#{1,4}\s+.+)$/gm, "\n$1\n")
+    .trim();
+  const blocks = normalized.split(/\n{2,}/).filter((b) => b.trim().length > 0);
   return (
     <div className="space-y-2 text-[14.5px] leading-relaxed text-stone-800">
       {blocks.map((block, bi) => {
-        const lines = block.split("\n");
-        if (lines.every((l) => l.trim().startsWith("- "))) {
+        const trimmed = block.trim();
+        const headingMatch = trimmed.match(/^#{1,4}\s+(.+)$/);
+        if (headingMatch) {
+          return (
+            <h4 key={bi} className="pt-0.5 text-[13.5px] font-extrabold tracking-tight text-stone-900">
+              {renderInline(headingMatch[1].trim())}
+            </h4>
+          );
+        }
+        const lines = trimmed.split("\n");
+        if (lines.every((l) => /^[-*]\s+/.test(l.trim()))) {
           return (
             <ul key={bi} className="space-y-1 pl-4">
               {lines.map((l, li) => (
                 <li key={li} className="list-disc marker:text-twiggy-500">
-                  {renderInline(l.trim().slice(2))}
+                  {renderInline(l.trim().replace(/^[-*]\s+/, ""))}
                 </li>
               ))}
             </ul>
           );
         }
-        if (block.trim().startsWith("> ")) {
+        if (trimmed.startsWith("> ")) {
           return (
             <div
               key={bi}
               className="rounded-xl border border-amber-200 bg-amber-50/90 px-3.5 py-2.5 text-[13px] text-amber-950"
             >
-              {renderInline(block.trim().replace(/^>\s*/, ""))}
+              {renderInline(trimmed.replace(/^>\s*/, ""))}
             </div>
           );
         }
@@ -63,7 +77,7 @@ export const RichText: React.FC<{ content: string }> = ({ content }) => {
             {lines.map((l, li) => (
               <React.Fragment key={li}>
                 {li > 0 && <br />}
-                {renderInline(l)}
+                {renderInline(l.replace(/^#{1,4}\s+/, ""))}
               </React.Fragment>
             ))}
           </p>

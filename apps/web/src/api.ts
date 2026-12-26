@@ -370,10 +370,10 @@ export const api = {
         updatedAt: string;
       }>;
     }>("/api/conversations"),
-  createConversation: () =>
+  createConversation: (title?: string) =>
     apiFetch<{ id: string; title: string }>("/api/conversations", {
       method: "POST",
-      body: JSON.stringify({ title: "New Order Chat" }),
+      body: JSON.stringify({ title: title?.trim() || "New Order Chat" }),
     }),
   getConversation: (id: string) =>
     apiFetch<{
@@ -497,6 +497,29 @@ export const api = {
       method: "POST",
       body: JSON.stringify(payload),
     }),
+  postGroupItemSummary: (
+    code: string,
+    payload: {
+      participantName: string;
+      avatarId?: string;
+      items: Array<{ dishName: string; quantity: number }>;
+    }
+  ) =>
+    apiFetch<{
+      message: {
+        id: string;
+        senderRole: "GENIE";
+        senderName: string;
+        avatarId?: string | null;
+        mood?: string | null;
+        body: string;
+        createdAt: string;
+      };
+    }>(`/api/group-orders/${encodeURIComponent(code)}/item-summary`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+
   announceGroupAvatar: (
     code: string,
     payload: { participantName: string; avatarId: string; avatarLabel?: string }
