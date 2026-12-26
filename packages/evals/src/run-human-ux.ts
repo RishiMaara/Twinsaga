@@ -337,8 +337,20 @@ async function main() {
     if (!bad) throw new Error("No unsafe dish for group warning test");
     await fetch(`${BASE_URL}/api/group-orders/${go.code}/items`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ participantName: "Friend", participantDiet: "nonveg", participantAllergens: [], dishId: bad.id, quantity: 1 }) });
     const pubRoom = await (await fetch(`${BASE_URL}/api/group-orders/${go.code}`)).text();
-    const prev = (await (await fetch(`${BASE_URL}/api/group-orders/${go.code}/preview`, { method: "POST", headers: host.h })).json()) as { hostSafetyWarnings?: unknown[] };
-    rec("UX-13", "Group order hides host diet publicly & warns host on preview", !pubRoom.includes("hostSafetyWarnings") && (prev.hostSafetyWarnings?.length ?? 0) > 0, `pubLeaked=${pubRoom.includes("hostSafetyWarnings")} warnings=${prev.hostSafetyWarnings?.length ?? 0}`);
+    const prevRes = await fetch(`${BASE_URL}/api/group-orders/${go.code}/preview`, { method: "POST", headers: host.h });
+    const prev = (await prevRes.json()) as {
+      code?: string;
+      hostSafetyWarnings?: unknown[];
+      details?: { hostSafetyWarnings?: unknown[] };
+    };
+    const warnCount = prev.hostSafetyWarnings?.length ?? prev.details?.hostSafetyWarnings?.length ?? 0;
+    const blockedUnsafeOnly = prevRes.status === 400 && prev.code === "ALLERGEN_VIOLATION";
+    rec(
+      "UX-13",
+      "Group order hides host diet publicly, blocks unsafe-only import & warns host",
+      !pubRoom.includes("hostSafetyWarnings") && blockedUnsafeOnly && warnCount > 0,
+      `pubLeaked=${pubRoom.includes("hostSafetyWarnings")} status=${prevRes.status} warnings=${warnCount}`
+    );
   });
 
   await runCase("UX-14", async () => {

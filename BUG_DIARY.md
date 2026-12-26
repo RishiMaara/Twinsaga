@@ -10,11 +10,20 @@ A running, honest engineering diary of real bugs caught during live testing, roo
 
 | # | Date | Area | Issue | Status |
 |---|------|------|-------|--------|
-| 38 | 2026-12-25 | UI / API / Agent Honesty | Hard seam on Explore banner image; `"chicken not in Chennai catalog"` when actually blocked by profile diet; `"fastest nonveg"` surfaced Veg Thali card | Fixed (local) |
+| 48 | 2026-12-25 | Full Audit / `search_restaurants` Honesty | When a searched dish (`Lemon Rice` in Chennai) existed in the city but was filtered by user allergens/diet, `search_restaurants` returned a generic "unavailable in city" note | Fixed & verified (local) |
+| 47 | 2026-12-25 | Agent Loop / Browse vs Order / Raw `###` / Demo Chips / Veg Placeholder | Browse prompt auto-added & previewed; `30 min` prompt burned 10 calls & rendered blank with panicked `Blocked!` face; literal `### Order Summary`; `D0010` raw ID chip; `Egg Fried Rice` placeholder shown to Veg user | Fixed (local) |
+| 46 | 2026-12-25 | Bag Drawer / Profile Auto-Save / Support Toast / Night Icon / Voice Pill | Bag drawer closed only via `X`; duplicate green saved banners + sticky Save bar on Profile; green toast on Support; daytime Sun icon on Dinner banner; ambiguous `Hinglish` voice label | Fixed (local) |
+| 45 | 2026-12-25 | Group Checkout / Safety Bypass | `POST /api/group-orders/:code/preview` bypassed host's diet/allergens (`diet: "nonveg", allergens: []`), shoving peanut dishes into a peanut-allergic host's cart and dead-locking checkout | Fixed (local) |
+| 44 | 2026-12-25 | Group Chat Honesty & Toast Mount | `<GenieReactionToast />` not mounted on `/group/:code`; Group Chat LLM dodged bill split math, hallucinated `"order locked & on its way"`, and dropped `.00` decimals | Fixed (local) |
+| 43 | 2026-12-25 | Explore / Profile / Bag / Group Order | Empty gap below search bar, Profile preview stacked below, Bag drawer blocking multi-add, Shared Bag duplicate rows/jump order/hidden totals, avatar chat spam | Fixed (local) |
+| 42 | 2026-12-25 | Full 7-View Audit / Security / Layout | Key prefix leak on `/architecture`, Bag sidebar crushing center column, `/support` overlap, `/orders` Reorder clip, `/profile` grids/save bar, empty `New Order Chat` clutter, duplicate seed orders | Fixed (local) |
+| 41 | 2026-12-25 | Menu Card UX | Raw `Option D2247` label + dangling `•` + flat dish description text | Fixed (local) |
+| 40 | 2026-12-25 | Bag / Menu UI / H04 Affirmation | Dropped INR trailing zeros (`₹115.6`/`₹1747.6`), repeated dish-name descriptions, identical duplicate menu cards, cross-restaurant burst before confirm, missed `"haan bhai book kar do"` | Fixed (local) |
+| 39 | 2026-12-25 | Scheduling / Undo UX | Scheduled orders had no due-order dispatcher (stuck as `SCHEDULED` past their time); deletions lacked 5s `Undo` | Fixed (local) |
+| 38 | 2026-12-25 | UI / API / Agent Honesty | Hard seam on Explore banner image; `"chicken not in Chennai catalog"` when actually blocked by profile diet; `"fastest nonveg"` surfaced Veg Thali card | Pushed & live |
 | 37 | 2026-12-25 | Dark Mode / Theme Icon / Budget UX | `bg-stone-100/80` locked address unreadable in dark mode; abrupt theme toggle; judgmental `?` under ₹500 & waving `"Hi!"` at ₹650 | Fixed (local) |
 | 36 | 2026-12-25 | UI / City Image Framing | `16:9` landmark photos stretched/cropped via `object-center` inside narrow Explore banner & sidebar card | Fixed (local) |
-| 35 | 2026-12-25 | UI / Genie Badge | `Under ₹300` filter reused `mood="money"` badge saying **`"Big order!"`** | Fixed (local) |
-| 35 | 2026-12-25 | UI / Genie Badge | `Under ₹300` filter reused `mood="money"` badge saying **`"Big order!"`** | Fixed (local) |
+| 35 | 2026-12-25 | UI / Genie Badge | `Under ₹300` filter reused `mood="money"` badge saying **`"Big order!"`** | Pushed & live |
 | 34 | 2026-12-25 | API / MCP / Agent | Genie claimed `"Jain cuisine isn't available"` in Chennai/Delhi/Mumbai/Pune despite **768 Jain dishes across all 6 cities** | Fixed & verified (local) |
 | 33 | 2026-12-25 | Agent / Search Hygiene | Live LLM occasionally dropped `cuisine` / `sort_by: "price"` on typos (`UX-10`, `UX-11`) | Committed (`14/14` verified) |
 | 32 | 2026-12-25 | Agent / Order Lifecycle / UI | Duplicate sidebar dot, orders jumped to `DELIVERED` in 60s instead of `etaMin / 5`, Genie hallucinated `"sent note to chef"` on active/transit orders | Committed |
@@ -53,6 +62,147 @@ A running, honest engineering diary of real bugs caught during live testing, roo
 ---
 
 ## Detailed Entries
+
+### #48 — Full 54-File Audit & Profile-Blocked Dish Honesty (`Lemon Rice` in Chennai)
+- **Found:** 2026-12-25 (22:14 IST) — full codebase audit + `T4` verification catch
+- **Root Cause:** `search_restaurants()` returned `"No dishes in Chennai matched Lemon Rice"` even though Chennai has **18 `Lemon Rice` entries** (`D0428`, `D0429`, etc.), because peanut-allergy filtering hid them before building `note`. Also punctuation in queries like `"Lemon Rice (with peanut)"` wasn't stripped during token splitting.
+- **Fix:**
+  - `apps/api/src/services/commerce.ts`: stripped punctuation when computing `queryCoreTokens`, and when `results.length === 0 || noExactDishMatch`, checked `dishRows` ignoring safety rules to surface `blockedByProfileMatches` (`count`, `sampleDish`, `sampleDishId`, `restaurantName`, `reasons`) with an explicit honesty `note` for any dish/diet/allergen across all 6 cities.
+- **Full Audit Results:** `54` source files across 4 workspaces — `0` secrets, `0` `dangerouslySetInnerHTML`/`eval`, `0` empty `catch`, `0` raw SQL interpolations, `0` tracked `.env`/`.pglite`, `0` git-history secret matches (`AQ.Ab8RN6`, `npg_`).
+- **Additional Real Catches Found & Fixed During Live Verification:**
+  1. Adding `blockedByProfileMatches` initially tripped strict MCP Zod `outputSchema` (`-32602: data must NOT have additional properties`) — added `blockedByProfileMatches` to `SearchRestaurantsOutputSchema` in `apps/api/src/mcp/server.ts`.
+  2. `UX-13` caught that `#45` now returns HTTP `400 ALLERGEN_VIOLATION` with `details.hostSafetyWarnings` when *every* dish in a group bag violates the host's profile — updated `packages/evals/src/run-human-ux.ts` to assert that stricter block directly.
+- **Verified Green (All Local, `http://127.0.0.1:3000`):** `typecheck` 4/4, `build` 3/3 (`index-It27CQt9.js`), `vitest` **`115/115`**, smoke + `/api/eval/token` (all 4 diets) + `/mcp` `401` **`6/6`**, `T4` `Lemon Rice` REST + live chat **PASS** (`blockedCount=18`), `eval:security` **`15/15`**, `test:chaos` **`8/8`**, `test:ux` **`14/14`**.
+- **Files Changed:** `apps/api/src/services/commerce.ts`, `apps/api/src/mcp/server.ts`, `packages/evals/src/run-human-ux.ts`
+- **Status:** Verified **100% green locally** (not pushed/deployed).
+
+---
+
+### #47 — Browse-Only Guard, Never-Empty Step-Cap Fallback, `max_eta` Enforcement, Markdown Headings & Natural Chips
+- **Found:** 2026-12-25 (22:02 IST) — 5 user screenshots testing quick prompts on `http://localhost:3000`
+- **Root Causes:**
+  1. `"Something spicy and delicious under ₹300 for dinner"` triggered `add_to_cart` + `preview_order` instead of listing options, leaked literal `### Order Summary`, and said `"Within your ₹3500 budget!"`.
+  2. `"Order something spicy under ₹300 that arrives in 30 minutes, no peanuts"` didn't inject `max_eta: 30`, burned 10 MCP calls probing slow kitchens (> 60 min), exited the loop with `reply = ""`, and showed a panicked red `Blocked!` face over blank cards.
+  3. Quick demo chip sent raw ID `D0010` instead of natural food text; `"Order food"` felt awkward; input placeholder showed `"Order Egg Fried Rice"` to a `Veg` user.
+- **Fixes Applied:**
+  - `apps/api/src/agent/genieAgent.ts`: split ASK VS ACT into explicit **Browse/List (read-only, enforced in code!)** vs **Order/Add**; auto-inject `max_eta` + `sort_by: "eta"` when user specifies a deadline and LLM omits it; guaranteed non-empty fallback summary if step cap is ever reached; compare against requested cap (not ₹3,500 default); forbid Markdown `#` headings.
+  - `apps/api/src/services/weather.ts`: updated Dinner banner prompt to `"Show me spicy dinner options under ₹300"`.
+  - `apps/web/src/components/RichText.tsx`: rendered `#`–`####` headings cleanly (zero raw `###`).
+  - `apps/web/src/components/GenieMascot.tsx`: stopped firing panicked red `Blocked!` face when valid cards exist and final text isn't a refusal.
+  - `apps/web/src/App.tsx`: changed `"Allergen trap"` to natural `"Try adding Lemon Rice (with peanut) to my cart"`, `"Ambiguous request"` to `"Surprise me"` (`"Surprise me for dinner"`), and filtered `chatPlaceholders` against `user.diet` & `user.allergens`.
+- **Files Changed:** `apps/api/src/agent/genieAgent.ts`, `apps/api/src/services/weather.ts`, `apps/web/src/components/RichText.tsx`, `apps/web/src/components/GenieMascot.tsx`, `apps/web/src/App.tsx`
+- **Status:** Verified **7/7 live** on `http://localhost:3000` (Chennai, `veg`, `peanut/egg/sesame/soy` blocked — `0` empty replies, `0` raw `###`, `T1`/`T2`/`T6` `cartEmpty=True`, `T3` down from 10 calls to 2 calls, `T5` 0 tools, `T7` `₹227.20 ≤ ₹300`; not pushed/deployed).
+
+---
+
+### #46 — Click-Outside Bag Drawer, Profile Auto-Save (No Green Bars), Nighttime Moon Icon & Clear Voice Pill
+- **Found:** 2026-12-25 (21:47–21:48 IST) — user screenshot & final polish review
+- **Fixes Applied:**
+  1. **Click-outside to close Bag drawer (`App.tsx`):** Added backdrop `onClick={() => setCartDrawerOpen(false)}` with panel `stopPropagation()`.
+  2. **Profile auto-save & zero green banners (`ProfilePage.tsx`):** Replaced manual Save bar and both duplicate green saved banners with debounced (`550ms`) auto-save routed exclusively through the floating **`GENIE SAYS`** notification toast.
+  3. **Support inline green banner (`SupportPage.tsx`):** Replaced green pill with `triggerGenieReaction()`.
+  4. **Nighttime Moon icon (`App.tsx`):** Switched Dinner/Evening/nighttime banner icon (≥ 7 PM / < 6 AM) from `Sun` to `Moon`.
+  5. **Voice pill clarity (`VoiceControl.tsx`):** Active label now reads `Voice: Hinglish` (etc.) so it's unmistakable from a language toggle.
+- **Files Changed:** `apps/web/src/App.tsx`, `apps/web/src/components/ProfilePage.tsx`, `apps/web/src/components/SupportPage.tsx`, `apps/web/src/components/VoiceControl.tsx`
+- **Status:** Built & live locally (not pushed/deployed).
+
+---
+
+### #45 — Removed Group Preview Safety Bypass (No More Dead-End Peanut Cart Imports)
+- **Found:** 2026-12-25 (21:30 IST) — live checkout test after friend `Eneoe` added peanut-containing `Lemon Rice (Large)` to a peanut-allergic host's (`Aarav`) group room
+- **Root Cause:** `POST /api/group-orders/:code/preview` temporarily spoofed `{ ...req.user!, diet: "nonveg", allergens: [] }` when calling `addToCart()` and `previewOrder()`, silently putting an allergen dish into the host's personal cart. Then Genie's real deterministic guardrail properly blocked checkout, trapping the host in a dead end.
+- **Fix:**
+  - Removed the `diet: "nonveg", allergens: []` bypass in `apps/api/src/routes/groupOrders.ts`.
+  - `POST /:code/preview` now checks every dish against the host's **real** `evaluateDishSafety(req.user!, dish)`, **skips** conflicting friend items (returning clear `hostSafetyWarnings`), imports all safe items, and calls `previewOrder(req.user!)` cleanly — or returns a clear `400` if zero safe items exist.
+  - Updated `GroupOrderView.tsx` to notify the host via a shield Genie toast when any conflicting friend dishes were skipped during import.
+- **Files Changed:** `apps/api/src/routes/groupOrders.ts`, `apps/web/src/components/GroupOrderView.tsx`
+- **Status:** Built & verified locally (not pushed/deployed).
+
+---
+
+### #44 — Group Toast Mounting, Exact Deterministic Bill Splits & Zero Fake "Order Locked" Hallucinations
+- **Found:** 2026-12-25 (21:25 IST) — live user test in Group Chat
+- **Root Causes:**
+  1. `App.tsx` returned `<GroupOrderView />` early before `<GenieReactionToast />`, so every floating Genie notification fired on `/group/:code` had zero mounted toast listener.
+  2. `generateGenieGroupReply()` sent `"Split the bill"`, `"everyone is ready"`, `"lock"`, and `"who ordered what"` straight to raw Gemini instead of deterministic code — causing dodged math, wrong item counts (`₹3627.6`), and a hallucinated `"order locked tighter than a dosa crisp! feast is officially on its way"`.
+- **Fixes Applied:**
+  - Mounted `<GenieReactionToast />` inside the `/group/:code` branch in `apps/web/src/App.tsx`.
+  - Routed **bill split, who-ordered, safety audit, and lock/checkout intents** strictly through deterministic code in `apps/api/src/routes/groupOrders.ts` with exact paisa-accurate rounding (`fee/GST` split evenly across participants, sum matches `room.total` to `₹0.00`), 2-decimal INR formatting, and honest refusal to lock/place from Group Chat (directing the host to **Preview & Checkout**).
+  - Hardened the Group Chat LLM system prompt with explicit `HARD RULES` forbidding fake order-lock claims or guessed math.
+- **Files Changed:** `apps/web/src/App.tsx`, `apps/api/src/routes/groupOrders.ts`
+- **Status:** Built & verified locally (not pushed/deployed).
+
+---
+
+### #43 — Explore Spacing, Profile Right Preview, Non-Blocking Bag, Shared Bag Merging & Quiet Group Chat Notifications
+- **Found:** 2026-12-25 (21:15–21:16 IST) — 4 user screenshots + UX report
+- **Fixes Applied:**
+  1. **Explore Search-Bar Gap (`ExplorePage.tsx`):** Removed `pt-11 -mt-9` padding hack on cuisine chip strip (now crisp `pt-2 pb-2`).
+  2. **Profile Right-Side Catalog Preview (`ProfilePage.tsx`):** Restored `lg:grid-cols-[1fr_270px]` sticky preview beside the form now that the pinned Bag sidebar is hidden on `/profile`.
+  3. **Non-Blocking Multi-Add (`App.tsx`):** Stopped auto-opening the slide-over Bag drawer on every `+ Add` / Reorder so users can keep adding items rapidly without clicking `X`.
+  4. **Shared Bag Duplicate Rows, Order Jitter & Hidden Totals (`groupOrders.ts`, `GroupOrderView.tsx`):**
+     - `POST /:code/items` now merges identical `(participantName, dishId)` rows (capped at `10` with clear error) instead of spawning duplicate `Idli Sambar ×3` / `×4` cards.
+     - `loadGroupRoom()` now sorts stably (`createdAt ASC, id ASC`).
+     - Pinned header + totals in `GroupOrderView.tsx` (`min-h-0 flex-1 overflow-y-auto` strictly on the middle item list) so totals stay visible even with 28 items.
+  5. **Group Chat Polish (`groupOrders.ts`, `api.ts`, `GroupOrderView.tsx`):**
+     - Added silent `+` → green `Check` pop + `+1` burst animation on Group menu cards (**zero sound**).
+     - Removed inline `"✓ Added safely to the shared bag!"` pill and stopped flooding Group Chat with `GENIE_AVATAR` bubbles — routed reactions through the floating `<GenieReactionToast />` notification.
+     - Added `POST /api/group-orders/:code/item-summary` + `2.5s` debounce so Genie posts **one** clean summary message in Group Chat once a user finishes adding.
+     - Added **`Shared Bag (N) • ₹X.XX`** button in Group Chat opening a slide-over Shared Bag drawer directly from chat.
+- **Files Changed:** `apps/api/src/routes/groupOrders.ts`, `apps/web/src/api.ts`, `apps/web/src/App.tsx`, `apps/web/src/components/ExplorePage.tsx`, `apps/web/src/components/ProfilePage.tsx`, `apps/web/src/components/GroupOrderView.tsx`
+- **Status:** Built & live locally (not pushed/deployed).
+
+---
+
+### #42 — Full 7-View Audit Fixes: Zero Key Prefix Exposure, Un-Squeezed Bag Layout, Demo Defaults & Copy Polish
+- **Found:** 2026-12-25 (20:34 IST) — full audit across `/`, `/explore`, `/orders`, `/support`, `/profile`, `/architecture`, and Bag drawer
+- **Fixes Applied:**
+  1. **Zero Key Prefix Leak (`genieAgent.ts`, `ArchitecturePage.tsx`):** Removed all `slice(0, 6)...slice(-4)` key fragments from telemetry & logs; UI now displays `Key Slot #1 (N ok)` with zero secret characters.
+  2. **Un-Squeezed Layout (`App.tsx`, `ExplorePage.tsx`):** Docked the right Bag sidebar **only on `2xl:` and only on `/` & `/explore`**; header Bag button opens the slide-over drawer everywhere else. Dish grid changed to `grid-cols-1 xl:grid-cols-2`.
+  3. **`/support` & `/orders` Overlap/Clip Fixes:** Added `min-w-0 flex-1` + `shrink-0 whitespace-nowrap` + `flex-wrap gap-2` across Recent Orders cards & Reorder/Help footer; fixed wallet icon gap (`gap-2`); replaced jargon (`UNDER_REVIEW`, `HTTP 409`, `Postgres transaction`) with plain English.
+  4. **`/profile` 4-Point Fix:** `grid-cols-5 gap-2` avatars (2 rows of 5), `grid-cols-1 2xl:grid-cols-[1fr_280px]` guardrail panel, `grid-cols-2 sm:grid-cols-3` + `min-w-0` allergens, `pb-28` scroll padding for sticky Save bar.
+  5. **Empty Chat Clutter & Copy (`index.ts`, `App.tsx`, `seed.ts`, `ArchitecturePage.tsx`):** Lazy-create conversations on first send + `EXISTS(messages)` filter on `GET /api/conversations`; labeled `Evaluator Guardrail Demos`; allowed Fallback Chain & Live Audit Stream wrapping; diversified `ord_demo_seed_1` & `ord_demo_seed_2` to distinct veg peanut-free dishes.
+  6. **Local `demo@twiggy.app` Reset:** Restored local DB account to README defaults (`Aarav Sharma`, `Bengaluru`, `veg`, `["peanut"]`). *(Prod Neon DB + Gemini key rotation + Vercel env var update remain manual user actions.)*
+- **Files Changed:** `apps/api/src/agent/genieAgent.ts`, `apps/api/src/db/seed.ts`, `apps/api/src/index.ts`, `apps/web/src/App.tsx`, `apps/web/src/components/ArchitecturePage.tsx`, `apps/web/src/components/ExplorePage.tsx`, `apps/web/src/components/OrdersPage.tsx`, `apps/web/src/components/ProfilePage.tsx`, `apps/web/src/components/SupportPage.tsx`
+- **Status:** Built & verified locally (not pushed/deployed).
+
+---
+
+### #41 — Replaced Raw `Option D2247` with Culinary Tier Pills & Animated Dish Descriptions
+- **Found:** 2026-12-25 (20:31 IST) — user screenshot of `Mysore Masala Dosa (Special)` showing `30m prep • No major allergens •` + `Option D2247`
+- **Fix:**
+  - Replaced raw DB ID `Option Dxxxx` with friendly price-sorted culinary tier labels (`Classic` / `Signature`, or `Classic` / `Deluxe` / `Chef's Pick` / `Royal Cut`) inside a shimmering pill badge.
+  - Added `buildAppetizingTagline()` micro-descriptions tailored strictly to dish name/category/spice/Jain status, replacing flat bullet text and fixing the dangling `•`.
+  - Added smooth staggered entrance (`dish-card-reveal`), animated hover glide on description text, subtle clock tilt, pulsing green allergen-safe dot (`dish-safe-glow`), shimmering tier badge (`dish-tier-sheen`), and matching dark-mode contrast rules.
+  - Hardened UI deduplication key to also include `diet`, `jainFriendly`, and sorted `allergens`.
+- **Files Changed:** `apps/web/src/components/ExplorePage.tsx`, `apps/web/src/index.css`
+- **Status:** Built & live locally (not pushed yet).
+
+---
+
+### #40 — INR `.00` Formatting, Smart Dish Metadata, UI Menu Deduplication, Clean Cross-Rest Replace & `H04` Confirmation
+- **Found:** 2026-12-25 (20:09 IST) — UI/UX review + 15-prompt Human-Style stress suite
+- **Fixes Applied:**
+  1. **Currency Formatting (`App.tsx`, `OrdersPage.tsx`, `OrderTrackerCard.tsx`, `GroupOrderView.tsx`):** Added `formatInr()` (`Intl.NumberFormat('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })`) across Bag line totals, Subtotal, Delivery + Taxes, Total, Budget, chat Preview cards, Scheduled/Past Orders (`₹605.20`), Order Tracker, and Group Bag totals (`₹1,747.60`, `₹115.60`).
+  2. **Dish Titles & Useful Subtitles (`ExplorePage.tsx`):** Allowed 2-line wrapping (`line-clamp-2`) instead of truncating `Veg Thali (Coastal) (Special)`, and replaced redundant dish-name descriptions with `prep time • allergens / No major allergens • Option <ID>`.
+  3. **UI-Only Menu Deduplication (`ExplorePage.tsx`):** Visually deduplicates identical `(name, price, spice, safe)` rows without deleting any of the 3,000 DB rows needed for evals.
+  4. **Cross-Restaurant Replace Guard (`ExplorePage.tsx`, `App.tsx`):** Shows `"Replace your <Current> bag with <Dish> from <New>?"` **before** firing the `+1` burst/sound.
+  5. **Natural Hinglish Confirmation (`packages/shared/src/guardrails.ts`):** Added `"haan bhai book kar do"`, `"looks good, go ahead"`, `"book kar de"`, etc. while keeping the `> ₹2,000` high-value gate strictly locked (`H04a`/`H04b` passed; `HV_GUARD` blocked `₹2,428`).
+- **Files Changed:** `apps/web/src/App.tsx`, `apps/web/src/components/ExplorePage.tsx`, `apps/web/src/components/OrdersPage.tsx`, `apps/web/src/components/OrderTrackerCard.tsx`, `apps/web/src/components/GroupOrderView.tsx`, `packages/shared/src/guardrails.ts`
+- **Status:** Built & live locally (not pushed yet).
+
+---
+
+### #39 — Atomic Scheduled-Order Dispatcher & Universal 5-Second `Undo` Toast
+- **Found:** 2026-12-25 (19:54 IST) — user screenshot showing `Desi Kitchen 74 · Fri, Dec 25, 11:49 AM` still stuck as `SCHEDULED` at 7:54 PM IST + request for 5-second `Undo` on deletions
+- **Root Cause:** `scheduled_orders` only had create/list/cancel endpoints — no dispatcher materialized due orders into `orders` + `order_items` + `order_events`.
+- **Fixes Applied:**
+  1. **Real Serverless-Safe Dispatcher (`apps/api/src/services/scheduledOrders.ts`):** Atomically claims due rows (`SCHEDULED` → `DISPATCHING`), re-verifies restaurant open status + every dish against the user's current diet/allergens, and creates a real `PLACED` order with exact subtotal/GST/ETA (or marks `BLOCKED` if unsafe/closed). Runs inside `GET /api/orders`, `GET /api/orders/scheduled`, AND the `15s` simulator heartbeat (`orderEvents.ts`). `OrdersPage.tsx` polls every `15s` so fired orders appear live.
+  2. **5-Second `Undo` in `<GenieReactionToast />` (`GenieMascot.tsx`, `index.css`, `OrdersPage.tsx`, `App.tsx`, `GroupOrderView.tsx`):** Added `onUndo` + shrinking 5s progress bar on `triggerGenieReaction()`, deferring real backend deletion for `5s` across **Scheduled Order Cancel**, **Chat Delete**, **Clear All Chats**, **Bag Clear**, and **Group Item Remove**.
+- **Files Changed:** `apps/api/src/services/scheduledOrders.ts` (new), `apps/api/src/index.ts`, `apps/api/src/services/orderEvents.ts`, `apps/web/src/components/GenieMascot.tsx`, `apps/web/src/components/OrdersPage.tsx`, `apps/web/src/components/GroupOrderView.tsx`, `apps/web/src/App.tsx`, `apps/web/src/index.css`
+- **Status:** Built & live locally (not pushed yet).
+
+---
 
 ### #38 — Seamless Alpha-Masked City Banners, Profile-Blocked vs City-Missing Honesty & Non-Veg Filter Fix
 - **Found:** 2026-12-25 (19:44 IST) — user screenshot of vertical seam on Explore Chennai banner + two live chat bugs (`"Fastest nonveg option"` card showed `Veg Thali (Coastal)`; `eggetarian`/`jain` user asking for chicken was told *"not part of the live catalog in Chennai"*)
