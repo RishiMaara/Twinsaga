@@ -10,3 +10,7 @@ Thumbs.db
 coverage/
 packages/evals/results/latest-tmp*
 .neon
+
+# Local-only walkthrough prep (kept on disk, not public repo)
+WALKTHROUGH_GUIDE.md
+*.local.md

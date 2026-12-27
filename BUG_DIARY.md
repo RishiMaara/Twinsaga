@@ -10,7 +10,7 @@ A running, honest engineering diary of real bugs caught during live testing, roo
 
 | # | Date | Area | Issue | Status |
 |---|------|------|-------|--------|
-| 65 | 2026-12-27 | Vercel Button Speed & Asset Caching | Bag & Group Bag `+/-` waited on remote Neon round-trips; `groupOrders.ts` looped N sequential `UPDATE`s; `addToCart` wrote redundant `UPDATE carts`; hashed `/assets/*` lacked `immutable` cache headers | Verified green (pushing) |
+| 65 | 2026-12-27 | Vercel Button Speed & Asset Caching | Bag & Group Bag `+/-` waited on remote Neon round-trips; `groupOrders.ts` looped N sequential `UPDATE`s; `addToCart` wrote redundant `UPDATE carts`; hashed `/assets/*` lacked `immutable` cache headers | Verified live (`d788343`) |
 | 64 | 2026-12-27 | Group Order Live Profile Sync / Full Descriptions / Group Chat Rules | Avatar, diet & allergen changes waited until next dish click to update bag items & pills; dish descriptions clipped with `line-clamp-1` at `10px`; Group Chat AI pushed `"Preview & Checkout"` instead of asking `"May I add it to the shared bag?"` & suggested ₹395 for under ₹300 | Verified green (local) |
 | 63 | 2026-12-27 | Dark-Mode Indicator Dots / `★ SPECIAL` Badge / Group Chat Dark BG / Blocked Grouping + Hide | `[class*=" bg-orange-50"]` accidentally matched `-500` turning orange nav dots, emerald `MCP Live` dot, and amber `★ SPECIAL` badge dark/muddy; Group Chat header & body stayed pale grey in dark mode; blocked dishes mixed inline with no hide switch | Verified green (local) |
 | 63 | 2026-12-27 | Dark-Mode Indicator Dots / `★ SPECIAL` Badge / Group Chat Dark BG / Blocked Grouping + Hide | `[class*=" bg-orange-50"]` accidentally matched `-500` turning orange nav dots, emerald `MCP Live` dot, and amber `★ SPECIAL` badge dark/muddy; Group Chat header & body stayed pale grey in dark mode; blocked dishes mixed inline with no hide switch | Verified green (local) |
@@ -93,7 +93,7 @@ A running, honest engineering diary of real bugs caught during live testing, roo
   2. **Single-query batching (`groupOrders.ts`):** Replaced both row-by-row `UPDATE` loops with one `inArray(schema.groupOrderItems.id, ...)`.
   3. **Skip redundant cart `UPDATE` (`commerce.ts`):** Only updates `carts.restaurant_id` when switching restaurants.
   4. **Immutable hashed assets (`index.ts`):** Added `maxAge: "1y", immutable: true` on `/assets/*` and `no-cache` on `index.html` so deploys roll out immediately while JS/CSS/images stay instant.
-- **Status:** Verified green (`typecheck` 4/4, `vitest` 120/120, full build `index-FM7tSVru.js` / `index-eUDwsc2y.css`). Pushing to `origin/main`.
+- **Status:** Verified live on Vercel (`d788343`, `index-FM7tSVru.js` / `index-eUDwsc2y.css`): `eval:security` **15/15**, `test:chaos` **8/8**, `test:ux` **14/14**, `vitest` **120/120**, `eval:ablation` **167/167 blocked (0% violations)**, `ASSET_JS_CC=public, max-age=31536000, immutable`.
 
 ---
 

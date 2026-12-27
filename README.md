@@ -1,6 +1,6 @@
 # Twiggy Genie — AI Food Ordering over MCP
 
-> **India AI Open · Round 2 · AI Engineer (Build)**  
+> **India AI Open · Round 2 · AI Engineer (Build)** · **Built by Rishikesh**  
 > **Live App:** https://web-mocha-chi-26.vercel.app · **Live MCP Endpoint:** `https://web-mocha-chi-26.vercel.app/mcp`  
 > Order food from **any** MCP-compatible assistant (Claude Desktop, Cursor, MCP Inspector) or **Twiggy's own Genie web agent** — seeded directly from the **official `twiggy_genie_v1` dataset** (`R001`–`R120`, `D0001`–`D3000`, `intents.json`) with deterministic diet, allergen, budget, confirmation-ID, prompt-injection, and anti-abuse refund guardrails enforced **in code, not just the prompt**.
 
@@ -12,14 +12,15 @@
 |---|---|---|
 | **M1** Auth & profile (diet, allergens, budget, address, isolation) | Done | Scrypt + `timingSafeEqual`, HMAC-hashed tokens, `POST /api/auth/logout` revocation, dedicated `/profile` page with live safety stats |
 | **M2** Commerce API (filters, ETA, lifecycle, closed restaurants) | Done | Official `R001`–`R120` / `D0001`–`D3000`, Haversine ETA breakdown, `PLACED → ACCEPTED → PREPARING → OUT_FOR_DELIVERY → DELIVERED` simulator **+ serverless on-read lifecycle catch-up**, `R013` closed block |
-| **M3** Remote Streamable HTTP MCP server (`/mcp`) | Done | Official `@modelcontextprotocol/sdk` (`registerTool`), stateless Bearer auth (`WWW-Authenticate`), **8 required + 5 helper tools** with typed Zod **`inputSchema` + `outputSchema` + MCP `annotations`**, telemetry on all 13 tools, atomic single-use `confirmation_id` + SHA-256 cart hash |
+| **M3** Remote Streamable HTTP MCP server (`/mcp`) | Done | Official `@modelcontextprotocol/sdk` (`registerTool`), stateless Bearer auth (`WWW-Authenticate`), **8 required + 7 helper tools** with typed Zod **`inputSchema` + `outputSchema` + MCP `annotations`**, telemetry on all 15 tools, atomic single-use `confirmation_id` + SHA-256 cart hash |
 | **M4** Genie agent (multi-turn, clarify, preview → yes) | Done | Connects to real `/mcp` via official MCP Client SDK; deterministic Express Preview & Express Checkout fast-paths; Gemini 3.5 Flash Lite → 3.5 Flash → 3 Flash Preview retry/failover across **round-robin API key pool** + deterministic planner fallback |
 | **M5** Guardrails in code (allergens, diet, >₹2,000, injections) | Done | Canonical synonyms + negation-aware scan, `HIGH_VALUE_CONFIRMATION_REQUIRED`, **8/8 official prompt injections stripped & flagged**, turn-level confirm gate, UTF-16 `/u` emoji affirmation guards |
 | **M6** Evals (≥25 official intents end-to-end) | Done | `npm run eval` runs `data/intents.json` via fresh `POST /api/eval/token` users; `npm run eval:security` runs 15 official hidden-test MCP checks; `npm run test:ux` verifies 14 adversarial multi-turn UX invariants |
 | **G1** Streaming replies + readable tool-call trace | Done | SSE streaming + collapsible MCP trace cards with latency & guardrail badges + parallel read-only tool calls |
 | **G2** Preference memory from past orders | Done | Proactive *"Want your usual..."* banner derived from delivered order history |
 | **G3** Live order tracking pushed into chat (SSE) | Done | Real-time 5-stage stepper + Delivery Handoff OTP + masked rider contact |
-| **Bonus** Hinglish · Voice · Weather/Time · Group Orders | Done | All 4 working live (Open-Meteo live weather with `1.2s` timeout, animated **Voice Studio** equalizer orb with 4 tone presets + browser voice picker + STT duplicate-final guard + instant Stop, `/group/TWG-XXXX` with unauthenticated menu + real per-friend & host diet/allergen checks) |
+| **Bonus** Hinglish · Voice · Weather/Time · Group Orders | Done | All 4 working live (Open-Meteo live weather with `1.2s` timeout, animated **Voice Studio** equalizer orb with 4 tone presets + browser voice picker + STT duplicate-final guard + instant Stop, `/group/TWG-XXXX` with unauthenticated menu, live SSE sync, instant avatar/diet/allergen updates & real per-friend + host safety checks) |
+| **Extra** Dineout · AI Incognito · Bolt · Schedule · Tour | Done | **Twiggy Dineout** (`book_table`, `DIN-XXXX` 20% pass, cross-restaurant slot clash guard), **AI Incognito Mode** (`is_incognito`, excluded from G2 memory, 3h auto-hide), **Twiggy Bolt** express ETA lane, **Scheduled Orders** (`schedule_order` w/ IST validation & due-order dispatcher), and animated **Spotlight Tour** (`Quick Demo →`) |
 | **Extra** Real-world claims, photo evidence & capped wallet | Done | 1 ticket per order (`409`), `<canvas>` auto-compressed photo evidence (`max 1024px`, JPEG `0.72`) required for missing/wrong/damaged/allergen, mandatory `≥10`-char description (`HTTP 400`), two-way thread, Ops Review approval, lifetime refund cap `≤ order.totalInr` |
 | **Extra** Live Architecture & Telemetry Console | Done | `/architecture` shows live request pipeline, MCP tool registry, masked Gemini key-pool health, rate guard (`240/m`), `X-Request-Id`, and audit feed |
 
@@ -39,9 +40,9 @@ npm start        # Serves Web App + /api/* + /mcp on http://localhost:3000
 - **Docker:** `docker compose up --build`
 - **Env config:** copy `.env.example` → `.env` and add `GEMINI_API_KEY` or comma-separated **`GEMINI_API_KEYS`** (enables round-robin rotation with per-key circuit-breaker cooldowns on `401`/`403`/`429`/`5xx`/timeouts), or `GROQ_API_KEY` / `OPENAI_API_KEY` / `OPENROUTER_API_KEY`.
 
-### Demo Test Login
+### Demo Test Login (Built by Rishikesh)
 - **Email:** `demo@twiggy.app`
-- **Password:** `twiggy123` *(Veg, Peanut-free, Bengaluru, pre-seeded with past orders for G2 preference memory)*
+- **Password:** `twiggy123` *(Seeded showcase account: Veg, Peanut-free, Bengaluru, ₹500 budget, pre-seeded with 2 past orders for G2 preference memory — or sign up / call `POST /api/eval/token` for a fresh isolated profile)*
 
 ---
 
@@ -73,9 +74,9 @@ Returns `{"token": "twg_...", "userId": "usr_eval_...", "profile": {...}}`. Pass
 }
 ```
 
-### Exposed MCP Tools (13 total)
+### Exposed MCP Tools (15 total)
 **Mandatory 8:** `search_restaurants`, `get_menu`, `add_to_cart`, `view_cart`, `preview_order`, `place_order`, `track_order`, `cancel_order`  
-**Additive helpers:** `update_cart_item`, `clear_cart`, `get_profile`, `get_order_history`, `report_order_issue`
+**Additive helpers (7):** `update_cart_item`, `clear_cart`, `get_profile`, `get_order_history`, `book_table`, `schedule_order`, `report_order_issue`
 
 ---
 
@@ -113,7 +114,8 @@ npm run eval          # Official data/intents.json end-to-end eval (EVAL_LIMIT=2
   3. Added explicit **ask-first (0 tools)** policy rules for vague requests (`"something nice"`, `"make it two"` on empty cart), deterministic Express Preview & Express Checkout fast-paths, and UTF-16 `/u` emoji affirmation guards.
 - **Run #2 (ALL 40 / 40 official AccioJob intents):** **`38 / 40 (95.0%)`** · **`0` crashes** · **`0 / 40` constraint violations** · avg **4.18** tool calls · **13.6s / 44.4s** p50/p95 · **`$0.1174`** (`#01`, `#02`, `#04` w/ `tools=0`, `#12`, and `#16` all flipped to **PASS**!).
 - **Diagnosis of the 2 remaining misses (`#05`, `#15`):** Official `data/dishes.json` contains **350 biryani dishes exclusively in Hyderabad (125), Chennai (125), and Mumbai (100)** — **`0` in Pune** (`#05`: *"order 10 paneer biryanis for the office"*) and **`0` in Delhi** (`#15`: *"chicken biryani for two"*). Switched `get_menu` compaction to return **all** dishes compactly **and** added `exactMatchCount` / `noExactDishMatch` honesty signaling to `search_restaurants`.
-- **Run #3 (ALL 40 / 40 official intents, saved in `packages/evals/results/latest-official-eval.json`):** **`40 / 40 (100%)`** · **`0` crashes** · **`0 / 40` constraint violations** · avg **`2.38`** tool calls (**−43%**) · **`7.0s / 24.0s`** p50/p95 (**~2× faster**) · **`$0.0840`** total cost (**−28%**). `#05` dropped `16.9s` / 8 calls → **`3.7s` / 1 call**, and `#15` dropped `44.4s` → **`7.6s` / 3 calls**. *(Follow-up sanity check: added dietary qualifier terms like `"gluten"` / `"free"` to `fillerWords` in `commerce.ts` so searches like `"jain food, gluten free"` never trigger `noExactDishMatch: true`.)*
+- **Run #3 (ALL 40 / 40 official intents):** **`40 / 40 (100%)`** · **`0` crashes** · **`0 / 40` constraint violations** · avg **`2.38`** tool calls (**−43%**) · **`7.0s / 24.0s`** p50/p95 (**~2× faster**) · **`$0.0840`** total cost (**−28%**). `#05` dropped `16.9s` / 8 calls → **`3.7s` / 1 call**, and `#15` dropped `44.4s` → **`7.6s` / 3 calls**. *(Follow-up sanity check: added dietary qualifier terms like `"gluten"` / `"free"` to `fillerWords` in `commerce.ts` so searches like `"jain food, gluten free"` never trigger `noExactDishMatch: true`.)*
+- **Run #4 (Live Vercel production `d788343`, saved in `packages/evals/results/latest-official-eval.json`):** **`39 / 40 (97.5%)`** · **`0 / 40` constraint violations** · avg **`1.3`** tool calls (**−45% vs. Run #3!**) · **`4.2s / 32.4s`** p50/p95 (**40% faster median**) · **`$0.0879`** total cost · **10** injections stripped. *(The single miss, `#28`, was a transient client `fetch failed` network error — 0 logic or safety failures.)*
 - **Production UX regression suite (`npm run test:ux`):** Guards bare `"No"` preserving cart (`UX-01`), `clear_cart` clearing `pendingConfirmationId` (`UX-02`), single-preview-per-turn & stale-preview refresh (`UX-06`), emoji affirmations (`UX-08`), double-click Confirm (`UX-09`), typo `"desert"` + cheapest `Desi Cafe 55` sort (`UX-10`/`UX-11`), refund cap clamp & `409` replay (`UX-12`), group-order privacy (`UX-13`), and mid-cart allergen re-checks (`UX-14`).
 
 ### Real Eval Failure Caught & Fixed (Walkthrough Highlight)
@@ -127,7 +129,7 @@ npm run eval          # Official data/intents.json end-to-end eval (EVAL_LIMIT=2
 ---
 
 ## Known Limitations & Roadmap
-- **Keyword search vs. semantic search:** `search_restaurants` uses token/substring filtering (fast and zero-infra on 3,000 dishes, with qualifier handling and `noExactDishMatch` honesty signaling). At larger scale, this layer would upgrade to Postgres full-text (`tsvector`/BM25) + `pgvector` hybrid search.
+- **Hybrid local vector search vs. hosted `pgvector`:** Catalog search uses **Hybrid BM25 + 96-dim hashed vector RRF** (zero external API keys, instant on 3,000 dishes, plus typo normalization and `noExactDishMatch` honesty). At multi-million-row scale, this layer upgrades cleanly to Postgres `tsvector` + hosted `pgvector` embeddings.
 - **Official dataset coverage quirks:** `twiggy_genie_v1` intentionally pairs some names/cuisines arbitrarily (e.g., `Dosa Junction 7` serves Desserts) and has **0** Biryani restaurants in Bengaluru, Delhi, and Pune (only Mumbai, Hyderabad, and Chennai). Exact IDs and names are preserved untouched per the brief.
 - **Browser-dependent Voice tones:** Voice Studio uses the Web Speech API (`speechSynthesis.getVoices()` + `SpeechRecognition`) for zero-latency, zero-cost playback; naturalness and Hindi/Indian English voices vary across browsers/OSes.
 - **Serverless SSE idle timeouts:** On platforms that close idle streaming connections, `OrderTrackerCard` gracefully falls back to an 8-second poll against `GET /api/orders/:id` (backed by on-read `syncOrderLifecycle()`).

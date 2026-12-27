@@ -226,7 +226,7 @@ export async function seedDatabase(options?: { force?: boolean }) {
         id: demoUserId,
         email: demoEmail,
         passwordHash: hashPassword("twiggy123"),
-        name: "Aarav Sharma",
+        name: "Rishikesh",
         diet: "veg",
         allergens: ["peanut"],
         defaultBudgetInr: 500,
