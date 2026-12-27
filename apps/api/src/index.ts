@@ -57,6 +57,8 @@ import {
 } from "./services/commerce.js";
 import { advanceOrderStatus, orderEventBus, startOrderSimulator, type OrderUpdateEvent } from "./services/orderEvents.js";
 import { dispatchDueScheduledOrders } from "./services/scheduledOrders.js";
+import { checkRateLimit, getRateLimitBackend } from "./services/rateLimit.js";
+import { getSchedulerBackend, scheduleQStashDispatch, verifyQStashSignature } from "./services/qstash.js";
 import { getContextualSuggestions } from "./services/weather.js";
 import {
   addTicketMessage,
@@ -99,19 +101,17 @@ app.use(
     exposedHeaders: ["Mcp-Session-Id"],
   })
 );
-app.use(express.json({ limit: "6mb" }));
+app.use(
+  express.json({
+    limit: "6mb",
+    verify: (req, _res, buf) => {
+      (req as Request & { rawBody?: string }).rawBody = buf.toString("utf8");
+    },
+  })
+);
 
-// Request ID tracing + sliding-window rate limiter (240 req/min per IP) with periodic pruning
-const rateBuckets = new Map<string, number[]>();
-setInterval(() => {
-  const cutoff = Date.now() - 60_000;
-  for (const [ip, hits] of rateBuckets.entries()) {
-    const fresh = hits.filter((ts) => ts >= cutoff);
-    if (fresh.length === 0) rateBuckets.delete(ip);
-    else rateBuckets.set(ip, fresh);
-  }
-}, 5 * 60_000).unref?.();
-app.use((req, res, next) => {
+// Request ID tracing + distributed rate limiter (Upstash Redis REST when configured, memory fallback locally)
+app.use(async (req, res, next) => {
   const reqId = `req_${crypto.randomBytes(5).toString("hex")}`;
   res.setHeader("X-Request-Id", reqId);
   if (req.path.startsWith("/api/") || req.path.startsWith("/mcp")) {
@@ -126,10 +126,12 @@ app.use((req, res, next) => {
       ? `tok:${crypto.createHash("sha256").update(authHdr).digest("hex").slice(0, 12)}`
       : `ip:${ip}`;
     const maxReqPerMin = isInternalMcpLoopback ? 2000 : 240;
-    const now = Date.now();
-    const windowMs = 60_000;
-    const recent = (rateBuckets.get(key) ?? []).filter((ts) => now - ts < windowMs);
-    if (recent.length >= maxReqPerMin) {
+    const rl = await checkRateLimit(key, maxReqPerMin, 60);
+    res.setHeader("X-RateLimit-Limit", String(rl.limit));
+    res.setHeader("X-RateLimit-Remaining", String(rl.remaining));
+    res.setHeader("X-RateLimit-Reset", String(rl.resetSec));
+    res.setHeader("X-RateLimit-Backend", rl.backend);
+    if (!rl.allowed) {
       trackRateLimit(key);
       res.status(429).json({
         error: "RATE_LIMITED",
@@ -137,12 +139,6 @@ app.use((req, res, next) => {
       });
       return;
     }
-    recent.push(now);
-    if (rateBuckets.size > 5000 && !rateBuckets.has(key)) {
-      const oldest = rateBuckets.keys().next().value;
-      if (oldest) rateBuckets.delete(oldest);
-    }
-    rateBuckets.set(key, recent);
   }
   next();
 });
@@ -228,6 +224,9 @@ app.get("/api/system/architecture", requireAuth, async (req: AuthedRequest, res,
         highValueThresholdInr: Number(process.env.HIGH_VALUE_THRESHOLD_INR ?? 2000),
         confirmationTtlMinutes: Number(process.env.CONFIRMATION_TTL_MINUTES ?? 10),
         orderSimIntervalMs: Number(process.env.ORDER_SIM_INTERVAL_MS ?? 15000),
+        rateLimitBackend: getRateLimitBackend(),
+        schedulerBackend: getSchedulerBackend(),
+        searchBackend: "hybrid-bm25-vector-rrf",
       },
       catalog: {
         restaurants: Number(restCountRow?.n ?? 0),
@@ -660,6 +659,8 @@ app.post("/api/orders/schedule", requireAuth, async (req: AuthedRequest, res, ne
       await clearCart(req.user!);
     }
 
+    const qstashDispatch = await scheduleQStashDispatch(created.id, when);
+
     res.status(201).json({
       scheduled: {
         id: created.id,
@@ -673,7 +674,28 @@ app.post("/api/orders/schedule", requireAuth, async (req: AuthedRequest, res, ne
         status: created.status,
         createdAt: created.createdAt.toISOString(),
       },
+      dispatch: qstashDispatch,
     });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// Internal Upstash QStash webhook target for delayed scheduled-order dispatch (fails closed 401!)
+app.post("/api/internal/scheduled-dispatch", async (req, res, next) => {
+  try {
+    const rawBody = (req as Request & { rawBody?: string }).rawBody ?? JSON.stringify(req.body ?? {});
+    const sigHdr =
+      typeof req.headers["upstash-signature"] === "string"
+        ? req.headers["upstash-signature"]
+        : undefined;
+    const verified = verifyQStashSignature(sigHdr, rawBody);
+    if (!verified.ok) {
+      res.status(401).json({ error: "UNAUTHORIZED", message: verified.error ?? "Invalid QStash signature." });
+      return;
+    }
+    const dispatched = await dispatchDueScheduledOrders();
+    res.json({ ok: true, dispatched });
   } catch (err) {
     next(err);
   }

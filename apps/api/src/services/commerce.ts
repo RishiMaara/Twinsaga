@@ -16,6 +16,7 @@ import {
   type OrderStatus,
   type UserProfile,
 } from "@twiggy/shared";
+import { computeHybridRrfScores } from "./hybridSearch.js";
 import { getDb, schema } from "../db/index.js";
 import { computeExpectedOrderStage, orderEventBus, syncOrderLifecycle } from "./orderEvents.js";
 import { creditWalletIdempotent, getOrderSupportContacts } from "./support.js";
@@ -440,6 +441,20 @@ export async function searchRestaurants(
   }
 
   const sortBy = params.sortBy ?? "relevance";
+  // Fuse BM25 lexical + 96-dim semantic/subword vector similarity via Reciprocal Rank Fusion (RRF)
+  if (queryLower && results.length > 1 && sortBy === "relevance") {
+    const rrfDocs = results.map((r) => ({
+      id: r.id,
+      text: `${r.name} ${r.cuisineTags.join(" ")} ${r.description} ${r.topDishes.map((d) => d.name).join(" ")}`,
+      spiceHint: r.topDishes.length ? Math.max(...r.topDishes.map((d) => d.spiceLevel)) : 0,
+      baseScore: r._score,
+    }));
+    const rrfMap = computeHybridRrfScores(queryLower, rrfDocs);
+    for (const r of results) {
+      const h = rrfMap.get(r.id);
+      if (h) r._score += h.rrf;
+    }
+  }
   results.sort((a, b) => {
     if (sortBy === "eta") return a.etaMin - b.etaMin || b.rating - a.rating;
     if (sortBy === "rating") return b.rating - a.rating || a.etaMin - b.etaMin;

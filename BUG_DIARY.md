@@ -10,6 +10,7 @@ A running, honest engineering diary of real bugs caught during live testing, roo
 
 | # | Date | Area | Issue | Status |
 |---|------|------|-------|--------|
+| 49 | 2026-12-27 | Scale Infra Upgrades | Added Upstash Redis REST rate limiting (memory fallback), Upstash QStash delayed scheduled-order webhook + HS256 verifier (on-read fallback), and Hybrid BM25 + 96-dim Vector RRF search | Verified green (local) |
 | 48 | 2026-12-25 | Full Audit / `search_restaurants` Honesty | When a searched dish (`Lemon Rice` in Chennai) existed in the city but was filtered by user allergens/diet, `search_restaurants` returned a generic "unavailable in city" note | Fixed & verified (local) |
 | 47 | 2026-12-25 | Agent Loop / Browse vs Order / Raw `###` / Demo Chips / Veg Placeholder | Browse prompt auto-added & previewed; `30 min` prompt burned 10 calls & rendered blank with panicked `Blocked!` face; literal `### Order Summary`; `D0010` raw ID chip; `Egg Fried Rice` placeholder shown to Veg user | Fixed (local) |
 | 46 | 2026-12-25 | Bag Drawer / Profile Auto-Save / Support Toast / Night Icon / Voice Pill | Bag drawer closed only via `X`; duplicate green saved banners + sticky Save bar on Profile; green toast on Support; daytime Sun icon on Dinner banner; ambiguous `Hinglish` voice label | Fixed (local) |
@@ -62,6 +63,18 @@ A running, honest engineering diary of real bugs caught during live testing, roo
 ---
 
 ## Detailed Entries
+
+### #49 — Distributed Rate Limiting (Upstash Redis REST), QStash Scheduled Dispatch & Hybrid BM25 + Vector RRF Search
+- **Built:** 2026-12-27 (zero extra npm dependencies — pure native `fetch()` + `crypto` + TypeScript so Docker/Vercel stay lean and zero-config locally)
+- **Changes:**
+  1. **`apps/api/src/services/rateLimit.ts`:** Atomic Upstash Redis REST pipeline (`INCR` + `EXPIRE`) across serverless instances with automatic in-memory fallback, emitting `X-RateLimit-Limit`, `X-RateLimit-Remaining`, `X-RateLimit-Reset`, and `X-RateLimit-Backend`.
+  2. **`apps/api/src/services/qstash.ts` + `POST /api/internal/scheduled-dispatch`:** Publishes delayed QStash webhooks (`Upstash-Delay` + deduplication ID) on `POST /api/orders/schedule`, verifies `Upstash-Signature` HS256 JWT (`timingSafeEqual`, body SHA-256 hash, key rotation support, fail-closed `401`), and keeps the atomic on-read dispatcher as fallback.
+  3. **`apps/api/src/services/hybridSearch.ts`:** Fuses BM25 lexical scoring with 96-dim L2-normalized semantic concept + subword-trigram dense embeddings via Reciprocal Rank Fusion (`k = 60`) inside `searchRestaurants()` — zero API quota burn, preserves all safety filters & `sortBy` contracts.
+  4. **Telemetry & `.env.example`:** Exposes `rateLimitBackend`, `schedulerBackend`, and `searchBackend` inside `/api/system/architecture`; documented optional env vars in `.env.example`.
+  5. **Tests:** Added `apps/api/src/__tests__/infraUpgrades.test.ts` covering Redis pipeline & fallback, QStash JWT sign/tamper/expiry rejection, and BM25 + Vector RRF culinary synonym & typo ranking.
+- **Status:** Verified **100% green locally** (`tsc` 0 errors, `vitest` **`120/120`**, `X-RateLimit-*` headers live, QStash webhook fail-closed `401`, Hybrid RRF matched `"sweet desert treat"` → Desserts, `eval:security` **`15/15`**, `test:chaos` **`8/8`**, `test:ux` **`14/14`** — not pushed yet).
+
+---
 
 ### #48 — Full 54-File Audit & Profile-Blocked Dish Honesty (`Lemon Rice` in Chennai)
 - **Found:** 2026-12-25 (22:14 IST) — full codebase audit + `T4` verification catch
