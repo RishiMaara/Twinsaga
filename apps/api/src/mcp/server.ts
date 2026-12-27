@@ -266,6 +266,18 @@ const TrackOrderOutputShape = {
   totalInr: z.number(),
   etaMin: z.number(),
   etaMinRemaining: z.number(),
+  stageDurationMin: z.number().optional(),
+  stageSchedule: z
+    .array(
+      z
+        .object({
+          status: z.string(),
+          atMin: z.number(),
+          atIso: z.string(),
+        })
+        .passthrough()
+    )
+    .optional(),
   isOverdue: z.boolean(),
   elapsedMin: z.number(),
   deliveryOtp: z.string(),
@@ -303,6 +315,7 @@ const OrderHistoryOutputShape = {
     status: z.string(),
     totalInr: z.number(),
     etaMin: z.number(),
+    isIncognito: z.boolean().optional(),
     placedAt: z.string(),
     items: z.array(z.object({
       dishId: z.string(),

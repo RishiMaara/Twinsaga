@@ -10,7 +10,8 @@ A running, honest engineering diary of real bugs caught during live testing, roo
 
 | # | Date | Area | Issue | Status |
 |---|------|------|-------|--------|
-| 67 | 2026-12-27 | Web Bundle Code-Splitting / Demo Account Reset | Single `501.8 kB` JS bundle triggered Vite chunk-size warning; live `demo@twiggy.app` drifted during manual testing | Verified green (local) |
+| 68 | 2026-12-27 | P0 MCP `-32602` `cancel_order`/`track_order`/`get_order_history` Schema + P1 Post-Cancel Fast-Path | `TrackOrderOutputShape` missed `stageDurationMin` & `stageSchedule` (causing MCP `-32602` on `cancel_order` & `track_order`); `OrderHistoryOutputShape` missed `isIncognito`; `"Compare the top 10 biryani kitchens..."` matched `kitchen_note` after a cancelled order | Verified locally (pushing) |
+| 67 | 2026-12-27 | Web Bundle Code-Splitting / Demo Account Reset | Single `501.8 kB` JS bundle triggered Vite chunk-size warning; live `demo@twiggy.app` drifted during manual testing | Verified live (`8d57891`) |
 | 66 | 2026-12-27 | Support Ops Speed / Dessert & Cuisine Filters / Zero-Lag Group / Incognito Hide / Group Import Conflict + Chat Transcript | Support reject/approve waited on round-trips; `desert`/`chinesse` typos & cuisine searches hid restaurant cards or showed blank state in cities lacking that cuisine; Group `+`/`Remove` lagged; delivered Incognito orders lingered 3h; `Import to Host Cart` silently wiped existing cart without importing member breakdown & chat history | Verified green (local) |
 | 65 | 2026-12-27 | Vercel Button Speed & Asset Caching | Bag & Group Bag `+/-` waited on remote Neon round-trips; `groupOrders.ts` looped N sequential `UPDATE`s; `addToCart` wrote redundant `UPDATE carts`; hashed `/assets/*` lacked `immutable` cache headers | Verified live (`d788343`) |
 | 64 | 2026-12-27 | Group Order Live Profile Sync / Full Descriptions / Group Chat Rules | Avatar, diet & allergen changes waited until next dish click to update bag items & pills; dish descriptions clipped with `line-clamp-1` at `10px`; Group Chat AI pushed `"Preview & Checkout"` instead of asking `"May I add it to the shared bag?"` & suggested ₹395 for under ₹300 | Verified green (local) |
@@ -82,6 +83,19 @@ A running, honest engineering diary of real bugs caught during live testing, roo
 ---
 
 ## Detailed Entries
+
+### #68 — P0 MCP `-32602` `outputSchema` Alignment (`cancel_order`, `track_order`, `get_order_history`) & P1 `orderLogicGuard` Shopping Bypass
+- **Found:** 2026-12-27 (19:56 IST) — adversarial stress-test #12
+- **Root Causes:**
+  1. `TrackOrderOutputShape` in `apps/api/src/mcp/server.ts` omitted `stageDurationMin` and `stageSchedule` returned by `trackOrder()` (and therefore `cancelOrder()`), causing strict MCP clients to throw `-32602: data must NOT have additional properties` even though Postgres cancelled the order.
+  2. Proactive full-registry audit also caught `isIncognito` returned by `getOrderHistory()` missing from `OrderHistoryOutputShape`.
+  3. `SHOPPING_QUERY_RE` in `apps/api/src/agent/orderLogicGuard.ts` omitted `compare`, `top N`, `list`, `rank`, `best`, `which`, causing `"Compare the top 10 biryani kitchens..."` right after a cancelled order to fire the `CANCELLED` `kitchen_note` guard (`"nothing to send to the kitchen"`).
+- **Fixes Applied:**
+  1. Added `stageDurationMin` and `stageSchedule` to `TrackOrderOutputShape` and `isIncognito` to `OrderHistoryOutputShape` in `apps/api/src/mcp/server.ts`.
+  2. Added `compare|top N|list|rank|best|which` to `SHOPPING_QUERY_RE` in `apps/api/src/agent/orderLogicGuard.ts`.
+- **Status:** Verified locally via official `@modelcontextprotocol/sdk/client` (**12/12 tools pass strict `outputSchema`**, `vitest` **120/120**, `orderLogicGuard` compare vs cancel verified). Pushing to `origin/main` for Vercel verification.
+
+---
 
 ### #67 — Vite Manual Chunk Code-Splitting & Live Demo Reset
 - **Requested:** 2026-12-27 (19:01 IST)

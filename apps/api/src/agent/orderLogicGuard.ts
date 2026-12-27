@@ -21,7 +21,7 @@ const EXPLICIT_ORDER_REF_RE =
   /\b(my order|this order|above order|last order|placed order|active order|chef|kitchen|restaurant staff|cook|order\s+already|on the way|rider|delivery partner|driver|ord_[a-z0-9]+)\b/i;
 
 const SHOPPING_QUERY_RE =
-  /\b(order\s+(?:me\s+)?(?:a|an|some|something)|find\s+(?:me\s+)?|show\s+(?:me\s+)?|search\s+|browse\s+|menu|suggest\s+|under\s*₹?\s*\d+|from\s+[A-Z]|add\s+to\s+(?:my\s+)?cart|my\s+cart|view\s+cart|preview)\b/i;
+  /\b(order\s+(?:me\s+)?(?:a|an|some|something)|find\s+(?:me\s+)?|show\s+(?:me\s+)?|search\s+|browse\s+|compare\b|top\s+\d+\b|list\s+(?:me\s+)?(?:all|the|top)|rank\s+|best\s+|which\s+(?:is|are|kitchen|restaurant)|menu|suggest\s+|under\s*₹?\s*\d+|from\s+[A-Z]|add\s+to\s+(?:my\s+)?cart|my\s+cart|view\s+cart|preview)\b/i;
 
 /**
  * Classifies post-order / kitchen-note / unsupported-capability requests deterministically
