@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import { ArrowLeft, Check, Copy, MessageSquare, Minus, Plus, Send, ShieldCheck, ShoppingBag, Sparkles, Trash2, Users, X } from "lucide-react";
+import { ArrowLeft, Check, Copy, Eye, EyeOff, MessageSquare, Minus, Plus, Send, ShieldCheck, ShoppingBag, Sparkles, Trash2, Users, X } from "lucide-react";
 import { api } from "../api";
 import { FoodImage, getDishImageUrl, getDishVariantInfo, getRestaurantImageUrl } from "../lib/foodImages";
 import { CharacterAvatar, GROUP_AVATARS, resolveAvatar, type GroupAvatarOption } from "../lib/avatars";
@@ -50,7 +50,9 @@ function buildDishDescription(d: { name: string; diet: string; jainFriendly?: bo
   if (n.includes("paratha") || n.includes("chole") || n.includes("naan")) return "Warm, flaky comfort paired with slow-cooked masala.";
   if (n.includes("puri") || n.includes("bhaji") || n.includes("chaat") || n.includes("samosa")) return "Tangy, crunchy street-style favorite packed fresh.";
   if (n.includes("salad") || n.includes("bowl")) return "Fresh crisp greens tossed in zingy house dressing.";
-  if (n.includes("cake") || n.includes("gulab") || n.includes("halwa") || n.includes("brownie")) return "Freshly finished sweet indulgence, packed with care.";
+  if (/\b(dessert|rasmalai|custard|gulab|jamun|halwa|kheer|ice\s*cream|brownie|cake|pastry|sweet|mithai|ladoo|laddu|jalebi|barfi|payasam|pudding|mousse)\b/i.test(n)) {
+    return "Freshly finished sweet indulgence, packed with care.";
+  }
   if (d.jainFriendly) return "Clean sattvik prep with zero onion or garlic.";
   if (d.diet === "eggetarian") return "Protein-rich egg classic seasoned fresh to order.";
   if (d.diet === "nonveg") return "Tender slow-spiced non-veg favorite cooked fresh.";
@@ -95,11 +97,13 @@ interface GroupItem {
   id: string;
   participantName: string;
   participantDiet: string;
+  participantAllergens?: string[];
   avatarId?: string | null;
   dishName: string;
   unitPriceInr: number;
   quantity: number;
   lineTotalInr: number;
+  conflictReason?: string | null;
 }
 
 interface GroupRoom {
@@ -173,6 +177,7 @@ export const GroupOrderView: React.FC<{
   const [busyItemId, setBusyItemId] = useState<string | null>(null);
   const [addedBurstMap, setAddedBurstMap] = useState<Record<string, number>>({});
   const [bagDrawerOpen, setBagDrawerOpen] = useState(false);
+  const [hideBlockedDishes, setHideBlockedDishes] = useState(false);
   useEffect(() => {
     if (!bagDrawerOpen) return;
     const onKey = (e: KeyboardEvent) => {
@@ -191,16 +196,62 @@ export const GroupOrderView: React.FC<{
   const pendingAvatarRef = useRef<string | null>(null);
   const lastAnnouncedKeyRef = useRef<string>("");
   const announceDebounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const allergenSyncTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const pendingAddsRef = useRef<Map<string, number>>(new Map());
   const addSummaryTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const nameRef = useRef(name);
   const avatarIdRef = useRef(selectedAvatarId);
+  const dietRef = useRef(diet);
+  const allergensRef = useRef(allergens);
   useEffect(() => {
     nameRef.current = name;
   }, [name]);
   useEffect(() => {
     avatarIdRef.current = selectedAvatarId;
   }, [selectedAvatarId]);
+  useEffect(() => {
+    dietRef.current = diet;
+  }, [diet]);
+  useEffect(() => {
+    allergensRef.current = allergens;
+  }, [allergens]);
+
+  const syncParticipantProfile = (patch: {
+    avatarId?: string;
+    participantDiet?: string;
+    participantAllergens?: string[];
+  }) => {
+    const cleanName = nameRef.current.trim();
+    if (!cleanName) return;
+    const targetKey = cleanName.toLowerCase();
+    // Instant optimistic update in UI so pills, bag items & chat avatars reflect changes in 0ms!
+    setRoom((prev) => {
+      if (!prev) return prev;
+      let changed = false;
+      const nextItems = prev.items.map((it) => {
+        if (it.participantName.trim().toLowerCase() !== targetKey) return it;
+        changed = true;
+        return {
+          ...it,
+          ...(patch.avatarId ? { avatarId: patch.avatarId } : {}),
+          ...(patch.participantDiet ? { participantDiet: patch.participantDiet } : {}),
+          ...(patch.participantAllergens ? { participantAllergens: patch.participantAllergens } : {}),
+        };
+      });
+      return changed ? { ...prev, items: nextItems } : prev;
+    });
+    void api
+      .updateGroupParticipant(code, {
+        participantName: cleanName,
+        ...patch,
+      })
+      .then((updated) => {
+        setRoom(updated as unknown as GroupRoom);
+      })
+      .catch(() => {
+        // ignore transient sync errors — next item add or poll re-syncs cleanly
+      });
+  };
 
   const flushPendingAdds = async () => {
     if (addSummaryTimerRef.current) {
@@ -364,7 +415,7 @@ export const GroupOrderView: React.FC<{
     es.addEventListener("update", (e) => {
       try {
         const ev = JSON.parse((e as MessageEvent).data) as {
-          action: "item_added" | "item_updated" | "item_removed";
+          action: "item_added" | "item_updated" | "item_removed" | "participant_updated";
           actor: string;
           dishName: string;
           room: GroupRoom;
@@ -373,6 +424,9 @@ export const GroupOrderView: React.FC<{
         setLiveConnected(true);
         stopPolling();
         setRoom(ev.room);
+        if (ev.action === "participant_updated") {
+          return;
+        }
         const verb =
           ev.action === "item_added"
             ? "added"
@@ -580,11 +634,36 @@ export const GroupOrderView: React.FC<{
 
   const handleUpdateQty = async (itemId: string, nextQty: number) => {
     setError(null);
+    const prevRoom = room;
+    // Instant 0ms optimistic update for snappy buttons on Vercel/Neon!
+    if (prevRoom) {
+      const nextItems =
+        nextQty <= 0
+          ? prevRoom.items.filter((i) => i.id !== itemId)
+          : prevRoom.items.map((i) =>
+              i.id === itemId
+                ? { ...i, quantity: nextQty, lineTotalInr: Math.round(i.unitPriceInr * nextQty * 100) / 100 }
+                : i
+            );
+      const sub = Math.round(nextItems.reduce((s, i) => s + i.lineTotalInr, 0) * 100) / 100;
+      const del = nextItems.length === 0 ? 0 : prevRoom.deliveryFee;
+      const taxes = nextItems.length === 0 ? 0 : Math.round(sub * 0.05 * 100) / 100;
+      const plat = nextItems.length === 0 ? 0 : 5;
+      setRoom({
+        ...prevRoom,
+        items: nextItems,
+        subtotal: sub,
+        deliveryFee: del,
+        taxes,
+        total: Math.round((sub + del + plat + taxes) * 100) / 100,
+      });
+    }
     setBusyItemId(itemId);
     try {
       const updated = (await api.updateGroupItem(code, itemId, nextQty)) as unknown as GroupRoom;
       setRoom(updated);
     } catch (e) {
+      if (prevRoom) setRoom(prevRoom);
       setError(e instanceof Error ? e.message : "Could not update item");
     } finally {
       setBusyItemId(null);
@@ -807,7 +886,20 @@ export const GroupOrderView: React.FC<{
                     />
                     <input
                       value={allergens}
-                      onChange={(e) => setAllergens(e.target.value)}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        setAllergens(val);
+                        if (allergenSyncTimerRef.current) clearTimeout(allergenSyncTimerRef.current);
+                        allergenSyncTimerRef.current = setTimeout(() => {
+                          const list = val
+                            .split(",")
+                            .map((s) => s.trim())
+                            .filter(Boolean);
+                          syncParticipantProfile({
+                            participantAllergens: list,
+                          });
+                        }, 450);
+                      }}
                       placeholder="Allergens (e.g. peanut, dairy)"
                       className="h-10 rounded-xl border border-stone-200 bg-stone-50/50 px-3 text-sm outline-none transition focus:border-orange-500 focus:bg-white"
                     />
@@ -829,6 +921,7 @@ export const GroupOrderView: React.FC<{
                           onClick={() => {
                             setDiet(opt.id);
                             playDietSound(opt.id);
+                            syncParticipantProfile({ participantDiet: opt.id });
                             triggerGenieReaction(`Switched to ${meta.label}!`, meta.mood, undefined, true);
                           }}
                           className={`inline-flex items-center gap-1.5 rounded-full border px-3.5 py-1.5 text-xs font-bold transition-all active:scale-95 ${
@@ -869,6 +962,7 @@ export const GroupOrderView: React.FC<{
                               }
                               const currentName = name.trim();
                               if (currentName && currentName.toLowerCase() !== "guest") {
+                                syncParticipantProfile({ avatarId: av.id });
                                 void fireAvatarAnnouncement(currentName, av.id);
                               } else {
                                 pendingAvatarRef.current = av.id;
@@ -900,92 +994,140 @@ export const GroupOrderView: React.FC<{
                   </div>
                 </div>
 
-                {dishes.length > 0 && (
-                  <div className="flex flex-col rounded-2xl border border-stone-200 bg-white p-5 shadow-sm">
-                    <h2 className="mb-3 shrink-0 text-sm font-bold text-[#1C1917]">
-                      Add from {room.restaurant.name} ({dishes.length} dishes)
-                    </h2>
-                    <div className="grid max-h-[450px] gap-3 overflow-y-auto pr-1 sm:grid-cols-2">
-                      {dishes.map((d) => {
-                        const variant = getDishVariantInfo(d.name);
-                        return (
-                        <div
-                          key={d.id}
-                          className={`dish-magic-card group/gd relative flex items-center justify-between gap-2.5 overflow-hidden rounded-2xl border p-2.5 transition-all duration-200 ${
-                            d.safeForParticipant
-                              ? "border-stone-200/80 bg-white hover:-translate-y-0.5 hover:border-orange-300 hover:shadow-md hover:shadow-orange-500/10"
-                              : "border-red-200/70 bg-red-50/40"
-                          }`}
-                        >
-                          {d.safeForParticipant && <span className="dish-sheen pointer-events-none" />}
-                          <div className={`relative z-10 h-16 w-16 shrink-0 overflow-hidden rounded-xl ${variant.frameClass}`}>
-                            <FoodImage
-                              src={getDishImageUrl(d.name)}
-                              alt={d.name}
-                              className={`h-full w-full transition-transform duration-300 group-hover/gd:scale-110 ${variant.imgClass}`}
-                            />
-                            {variant.label && (
-                              <span className={`absolute bottom-0.5 left-0.5 rounded px-1 py-0.5 text-[7.5px] font-black leading-none ${variant.badgeClass}`}>
-                                {variant.label}
-                              </span>
-                            )}
+                {dishes.length > 0 && (() => {
+                  const safeDishes = dishes.filter((d) => d.safeForParticipant);
+                  const blockedDishes = dishes.filter((d) => !d.safeForParticipant);
+                  const renderDishCard = (d: (typeof dishes)[number]) => {
+                    const variant = getDishVariantInfo(d.name);
+                    return (
+                      <div
+                        key={d.id}
+                        className={`dish-magic-card group/gd relative flex items-center justify-between gap-2.5 overflow-hidden rounded-2xl border p-2.5 transition-all duration-200 ${
+                          d.safeForParticipant
+                            ? "border-stone-200/80 bg-white hover:-translate-y-0.5 hover:border-orange-300 hover:shadow-md hover:shadow-orange-500/10"
+                            : "border-red-200/70 bg-red-50/40"
+                        }`}
+                      >
+                        {d.safeForParticipant && <span className="dish-sheen pointer-events-none" />}
+                        <div className={`relative z-10 h-16 w-16 shrink-0 overflow-hidden rounded-xl ${variant.frameClass}`}>
+                          <FoodImage
+                            src={getDishImageUrl(d.name)}
+                            alt={d.name}
+                            className={`h-full w-full transition-transform duration-300 group-hover/gd:scale-110 ${variant.imgClass}`}
+                          />
+                          {variant.label && (
+                            <span className={`absolute bottom-0.5 left-0.5 rounded px-1 py-0.5 text-[7.5px] font-black leading-none ${variant.badgeClass}`}>
+                              {variant.label}
+                            </span>
+                          )}
+                        </div>
+                        <div className="relative z-10 min-w-0 flex-1">
+                          <div className="text-xs font-extrabold leading-snug text-stone-900 group-hover/gd:text-orange-700 transition">
+                            {d.name}
                           </div>
-                          <div className="relative z-10 min-w-0 flex-1">
-                            <div className="truncate text-xs font-extrabold text-stone-900 group-hover/gd:text-orange-700 transition">
-                              {d.name}
-                            </div>
-                            <p className="dish-desc-text mt-0.5 line-clamp-1 text-[10px] leading-snug text-stone-500">
-                              {buildDishDescription(d)}
-                            </p>
-                            <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[10.5px] font-extrabold text-stone-800">
-                              <span>₹{d.priceInr}</span>
-                              {d.jainFriendly && (
-                                <span className="rounded bg-emerald-100 px-1.5 py-0.5 text-[8.5px] font-bold text-emerald-800">Jain</span>
-                              )}
-                              <span className="font-semibold text-stone-500">{d.diet}</span>
-                              {!d.safeForParticipant && (
-                                <span className="font-bold text-red-600">• Blocked</span>
-                              )}
-                            </div>
-                          </div>
-                          <div className="relative z-10 shrink-0">
-                            {addedBurstMap[d.id] && (
-                              <span
-                                key={addedBurstMap[d.id]}
-                                className="animate-add-burst pointer-events-none absolute -top-5 left-1/2 -translate-x-1/2 z-30 whitespace-nowrap rounded-full border border-emerald-300 bg-emerald-600 px-2 py-0.5 text-[10px] font-black text-white shadow-md"
-                              >
-                                +1
-                              </span>
+                          <p className="dish-desc-text mt-0.5 text-[11px] leading-snug text-stone-600">
+                            {buildDishDescription(d)}
+                          </p>
+                          <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[10.5px] font-extrabold text-stone-800">
+                            <span>₹{d.priceInr}</span>
+                            {d.jainFriendly && (
+                              <span className="rounded bg-emerald-100 px-1.5 py-0.5 text-[8.5px] font-bold text-emerald-800">Jain</span>
                             )}
-                            <button
-                              disabled={busyItemId === d.id}
-                              onClick={() => void handleAdd(d.id)}
-                              className={`relative rounded-xl p-2 text-white shadow-sm transition-all duration-200 active:scale-90 disabled:opacity-50 ${
-                                addedBurstMap[d.id]
-                                  ? "scale-110 bg-emerald-500 shadow-emerald-500/35"
-                                  : d.safeForParticipant
-                                    ? "bg-gradient-to-br from-orange-500 to-orange-600 hover:from-orange-600 hover:to-red-500"
-                                    : "bg-red-500 hover:bg-red-600"
-                              }`}
-                              title={
-                                d.safeForParticipant
-                                  ? "Add dish to group bag"
-                                  : (d.blockedReason ?? "Blocked by safety rules")
-                              }
-                            >
-                              {addedBurstMap[d.id] ? (
-                                <Check className="h-4 w-4 animate-bounce" />
-                              ) : (
-                                <Plus className="h-4 w-4 transition-transform duration-200 group-hover/gd:rotate-90" />
-                              )}
-                            </button>
+                            <span className="font-semibold text-stone-500">{d.diet}</span>
+                            {!d.safeForParticipant && (
+                              <span className="font-bold text-red-600">• Blocked</span>
+                            )}
                           </div>
                         </div>
-                        );
-                      })}
+                        <div className="relative z-10 shrink-0">
+                          {addedBurstMap[d.id] && (
+                            <span
+                              key={addedBurstMap[d.id]}
+                              className="animate-add-burst pointer-events-none absolute -top-5 left-1/2 -translate-x-1/2 z-30 whitespace-nowrap rounded-full border border-emerald-300 bg-emerald-600 px-2 py-0.5 text-[10px] font-black text-white shadow-md"
+                            >
+                              +1
+                            </span>
+                          )}
+                          <button
+                            disabled={busyItemId === d.id}
+                            onClick={() => void handleAdd(d.id)}
+                            className={`relative rounded-xl p-2 text-white shadow-sm transition-all duration-200 active:scale-90 disabled:opacity-50 ${
+                              addedBurstMap[d.id]
+                                ? "scale-110 bg-emerald-500 shadow-emerald-500/35"
+                                : d.safeForParticipant
+                                  ? "bg-gradient-to-br from-orange-500 to-orange-600 hover:from-orange-600 hover:to-red-500"
+                                  : "bg-red-500 hover:bg-red-600"
+                            }`}
+                            title={
+                              d.safeForParticipant
+                                ? "Add dish to group bag"
+                                : (d.blockedReason ?? "Blocked by safety rules")
+                            }
+                          >
+                            {addedBurstMap[d.id] ? (
+                              <Check className="h-4 w-4 animate-bounce" />
+                            ) : (
+                              <Plus className="h-4 w-4 transition-transform duration-200 group-hover/gd:rotate-90" />
+                            )}
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  };
+
+                  return (
+                    <div className="flex flex-col rounded-2xl border border-stone-200 bg-white p-5 shadow-sm">
+                      <div className="mb-3 flex shrink-0 flex-wrap items-center justify-between gap-2">
+                        <h2 className="text-sm font-bold text-[#1C1917]">
+                          Add from {room.restaurant.name} ({safeDishes.length} safe{!hideBlockedDishes && blockedDishes.length > 0 ? ` • ${blockedDishes.length} blocked` : ""})
+                        </h2>
+                        {blockedDishes.length > 0 && (
+                          <button
+                            type="button"
+                            role="switch"
+                            aria-checked={hideBlockedDishes}
+                            onClick={() => {
+                              const next = !hideBlockedDishes;
+                              setHideBlockedDishes(next);
+                              playSound(next ? "toggle_on" : "toggle_off");
+                            }}
+                            className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-[11px] font-bold transition active:scale-95 ${
+                              hideBlockedDishes
+                                ? "border-emerald-400 bg-emerald-600 text-white shadow-sm"
+                                : "border-stone-200 bg-stone-50 text-stone-700 hover:border-orange-300"
+                            }`}
+                          >
+                            {hideBlockedDishes ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
+                            {hideBlockedDishes ? `Showing safe only` : `Hide blocked (${blockedDishes.length})`}
+                          </button>
+                        )}
+                      </div>
+
+                      <div className="max-h-[480px] space-y-4 overflow-y-auto pr-1">
+                        {safeDishes.length > 0 ? (
+                          <div className="grid gap-3 sm:grid-cols-2">
+                            {safeDishes.map(renderDishCard)}
+                          </div>
+                        ) : (
+                          <p className="rounded-xl border border-stone-200 bg-stone-50 p-4 text-center text-xs text-stone-500">
+                            No dishes here match your selected diet/allergens. Try switching diet or toggling off Hide blocked.
+                          </p>
+                        )}
+
+                        {!hideBlockedDishes && blockedDishes.length > 0 && (
+                          <div className="space-y-2.5 border-t border-red-200/70 pt-3">
+                            <div className="flex items-center justify-between text-[11px] font-extrabold uppercase tracking-wider text-red-600">
+                              <span>Blocked for your profile ({blockedDishes.length})</span>
+                            </div>
+                            <div className="grid gap-3 sm:grid-cols-2">
+                              {blockedDishes.map(renderDishCard)}
+                            </div>
+                          </div>
+                        )}
+                      </div>
                     </div>
-                  </div>
-                )}
+                  );
+                })()}
               </div>
 
               {/* Sticky Scrollable Shared Bag — pinned header + totals so items never hide totals! */}
@@ -1027,7 +1169,15 @@ export const GroupOrderView: React.FC<{
                                 </div>
                                 <div className="truncate text-[10.5px] text-stone-500">
                                   {it.participantName} ({it.participantDiet})
+                                  {it.participantAllergens && it.participantAllergens.length > 0
+                                    ? ` • no ${it.participantAllergens.join(", ")}`
+                                    : ""}
                                 </div>
+                                {it.conflictReason && (
+                                  <div className="mt-0.5 text-[10px] font-bold text-red-600">
+                                    ⚠ {it.conflictReason}
+                                  </div>
+                                )}
                               </div>
                             </div>
                             <span className="shrink-0 text-xs font-extrabold text-stone-900">
@@ -1095,7 +1245,7 @@ export const GroupOrderView: React.FC<{
             </div>
             {/* Interactive Live Group Chat with Animated Genie */}
             <section className="overflow-hidden rounded-3xl border border-stone-200 bg-white shadow-sm">
-              <div className="flex flex-wrap items-center justify-between gap-3 border-b border-stone-100 bg-gradient-to-r from-orange-50/80 via-amber-50/60 to-white px-5 py-3">
+              <div className="group-chat-header flex flex-wrap items-center justify-between gap-3 border-b border-stone-100 bg-gradient-to-r from-orange-50/80 via-amber-50/60 to-white px-5 py-3">
                 <div className="flex items-center gap-3">
                   <GenieMascot mood={latestGenieMood} size={46} />
                   <div>
@@ -1134,7 +1284,7 @@ export const GroupOrderView: React.FC<{
 
               <div
                 ref={chatScrollRef}
-                className="max-h-72 space-y-3 overflow-y-auto bg-[#FBF8F3]/70 p-4"
+                className="group-chat-body max-h-72 space-y-3 overflow-y-auto bg-[#FBF8F3]/70 p-4"
               >
                 {chatMsgs.filter((m) => m.senderRole !== "GENIE_AVATAR").length === 0 ? (
                   <div className="flex flex-col items-center justify-center gap-2 py-6 text-center">
@@ -1273,10 +1423,25 @@ export const GroupOrderView: React.FC<{
                       className="rounded-xl border border-stone-100 bg-stone-50/70 p-2.5"
                     >
                       <div className="flex items-start justify-between gap-2">
-                        <div className="min-w-0">
-                          <div className="truncate text-xs font-bold text-stone-900">{it.dishName}</div>
-                          <div className="truncate text-[10.5px] text-stone-500">
-                            {it.participantName} ({it.participantDiet})
+                        <div className="flex min-w-0 items-start gap-2">
+                          <CharacterAvatar
+                            avatar={
+                              avatarByPerson.get(it.participantName.trim().toLowerCase()) ??
+                              resolveAvatar(it.participantName, it.avatarId)
+                            }
+                            name={it.participantName}
+                            sizeClass="h-7 w-7 mt-0.5"
+                          />
+                          <div className="min-w-0">
+                            <div className="truncate text-xs font-bold text-stone-900">{it.dishName}</div>
+                            <div className="truncate text-[10.5px] text-stone-500">
+                              {it.participantName} ({it.participantDiet})
+                            </div>
+                            {it.conflictReason && (
+                              <div className="mt-0.5 text-[10px] font-bold text-red-600">
+                                ⚠ {it.conflictReason}
+                              </div>
+                            )}
                           </div>
                         </div>
                         <span className="shrink-0 text-xs font-extrabold text-stone-900">

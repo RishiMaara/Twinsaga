@@ -1,10 +1,10 @@
 import React, { useEffect, useState } from "react";
-import { CalendarClock, History, LifeBuoy, RotateCcw, Trash2, UtensilsCrossed } from "lucide-react";
+import { CalendarClock, History, LifeBuoy, Mail, RotateCcw, Trash2, UtensilsCrossed } from "lucide-react";
 import { api } from "../api";
 import type { CartState, OrderSummary } from "../types";
 import { OrderTrackerCard } from "./OrderTrackerCard";
 import { OrderReviewBox } from "./OrderReviewBox";
-import { ReportIssueModal } from "./ReportIssueModal";
+import { isHelpWindowExpired, ReportIssueModal, SUPPORT_EMAIL } from "./ReportIssueModal";
 import { GenieMascot, triggerGenieReaction } from "./GenieMascot";
 import { FoodImage, getRestaurantImageUrl } from "../lib/foodImages";
 
@@ -313,13 +313,24 @@ export const OrdersPage: React.FC<{
                     <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-stone-100 pt-3">
                       <span className="shrink-0 text-base font-extrabold text-stone-900">₹{formatInr(o.totalInr)}</span>
                       <div className="flex shrink-0 flex-wrap items-center gap-1.5">
-                        <button
-                          onClick={() => setIssueOrder(o)}
-                          className="inline-flex shrink-0 whitespace-nowrap items-center gap-1 rounded-xl border border-stone-200 bg-stone-50 px-2.5 py-1.5 text-xs font-semibold text-stone-700 transition hover:border-emerald-300 hover:bg-emerald-50 active:scale-95"
-                        >
-                          <LifeBuoy className="h-3.5 w-3.5 shrink-0 text-emerald-600" />
-                          Help
-                        </button>
+                        {isHelpWindowExpired(o) ? (
+                          <a
+                            href={`mailto:${SUPPORT_EMAIL}?subject=${encodeURIComponent(`Order Help: ${o.orderId}`)}`}
+                            title={`In-app Help closes 3 hours after delivery — email ${SUPPORT_EMAIL}`}
+                            className="inline-flex shrink-0 whitespace-nowrap items-center gap-1 rounded-xl border border-stone-200 bg-stone-50 px-2.5 py-1.5 text-xs font-semibold text-stone-600 transition hover:border-orange-300 hover:bg-orange-50 hover:text-orange-700"
+                          >
+                            <Mail className="h-3.5 w-3.5 shrink-0 text-orange-500" />
+                            Email Help
+                          </a>
+                        ) : (
+                          <button
+                            onClick={() => setIssueOrder(o)}
+                            className="inline-flex shrink-0 whitespace-nowrap items-center gap-1 rounded-xl border border-stone-200 bg-stone-50 px-2.5 py-1.5 text-xs font-semibold text-stone-700 transition hover:border-emerald-300 hover:bg-emerald-50 active:scale-95"
+                          >
+                            <LifeBuoy className="h-3.5 w-3.5 shrink-0 text-emerald-600" />
+                            Help
+                          </button>
+                        )}
                         <button
                           disabled={busyId === o.orderId}
                           onClick={() => void handleReorder(o.orderId)}

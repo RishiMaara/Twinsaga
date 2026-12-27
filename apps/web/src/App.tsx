@@ -1191,10 +1191,15 @@ export default function App() {
   const cartPanelBody = (
     <div className="flex h-full flex-col">
       <div className="flex items-center justify-between border-b border-stone-100 px-4 py-3">
-        <div className="flex items-center gap-2 text-sm font-extrabold text-stone-900">
+        <button
+          type="button"
+          onClick={() => setCartDrawerOpen(false)}
+          title="Close bag"
+          className="flex items-center gap-2 rounded-lg px-1 py-0.5 text-sm font-extrabold text-stone-900 transition hover:text-orange-600"
+        >
           <ShoppingBag className="h-4 w-4 text-orange-600" />
           Bag ({cartCount})
-        </div>
+        </button>
         <div className="flex items-center gap-1">
           {cart && !cart.isEmpty && (
             <button
@@ -1258,9 +1263,9 @@ export default function App() {
           )}
           <button
             onClick={() => setCartDrawerOpen(false)}
-            className={`rounded-lg p-1 text-stone-400 hover:bg-stone-100 ${
-              page === "chat" || page === "explore" ? "2xl:hidden" : ""
-            }`}
+            aria-label="Close bag"
+            title="Close bag"
+            className="rounded-lg p-1 text-stone-400 transition hover:bg-stone-100 hover:text-stone-700"
           >
             <X className="h-4 w-4" />
           </button>
@@ -1347,27 +1352,74 @@ export default function App() {
                   </div>
                   <div className="flex shrink-0 items-center gap-1 rounded-lg border border-stone-200 bg-stone-50 px-1 py-0.5">
                     <button
-                      onClick={() =>
-                        void api.updateCartItem(item.dishId, item.quantity - 1).then((nextCart) => {
-                          setCart(nextCart);
-                          triggerGenieReaction(
-                            item.quantity <= 1 ? `Removed ${item.name}.` : `Updated ${item.name} quantity!`,
-                            item.quantity <= 1 ? "sad" : "cooking"
-                          );
-                        })
-                      }
+                      onClick={() => {
+                        const prevCart = cart;
+                        const nextQty = item.quantity - 1;
+                        if (prevCart) {
+                          const nextItems =
+                            nextQty <= 0
+                              ? prevCart.items.filter((x) => x.dishId !== item.dishId)
+                              : prevCart.items.map((x) =>
+                                  x.dishId === item.dishId
+                                    ? { ...x, quantity: nextQty, lineTotalInr: Math.round(x.unitPriceInr * nextQty * 100) / 100 }
+                                    : x
+                                );
+                          const sub = Math.round(nextItems.reduce((s, x) => s + x.lineTotalInr, 0) * 100) / 100;
+                          const taxes = nextItems.length === 0 ? 0 : Math.round(sub * 0.05 * 100) / 100;
+                          const del = nextItems.length === 0 ? 0 : prevCart.deliveryFeeInr;
+                          const plat = nextItems.length === 0 ? 0 : prevCart.platformFeeInr;
+                          setCart({
+                            ...prevCart,
+                            isEmpty: nextItems.length === 0,
+                            restaurant: nextItems.length === 0 ? null : prevCart.restaurant,
+                            items: nextItems,
+                            subtotalInr: sub,
+                            deliveryFeeInr: del,
+                            platformFeeInr: plat,
+                            taxesInr: taxes,
+                            totalInr: Math.round((sub + del + plat + taxes) * 100) / 100,
+                          });
+                        }
+                        triggerGenieReaction(
+                          item.quantity <= 1 ? `Removed ${item.name}.` : `Updated ${item.name} quantity!`,
+                          item.quantity <= 1 ? "sad" : "cooking"
+                        );
+                        void api
+                          .updateCartItem(item.dishId, nextQty)
+                          .then((nextCart) => setCart(nextCart))
+                          .catch(() => setCart(prevCart));
+                      }}
                       className="p-0.5 text-stone-600 hover:text-orange-600"
                     >
                       <Minus className="h-3 w-3" />
                     </button>
                     <span className="min-w-[16px] text-center text-xs font-bold">{item.quantity}</span>
                     <button
-                      onClick={() =>
-                        void api.updateCartItem(item.dishId, item.quantity + 1).then((nextCart) => {
-                          setCart(nextCart);
-                          triggerGenieReaction(`Added one more ${item.name}!`, "delicious");
-                        })
-                      }
+                      onClick={() => {
+                        const prevCart = cart;
+                        const nextQty = Math.min(20, item.quantity + 1);
+                        if (prevCart) {
+                          const nextItems = prevCart.items.map((x) =>
+                            x.dishId === item.dishId
+                              ? { ...x, quantity: nextQty, lineTotalInr: Math.round(x.unitPriceInr * nextQty * 100) / 100 }
+                              : x
+                          );
+                          const sub = Math.round(nextItems.reduce((s, x) => s + x.lineTotalInr, 0) * 100) / 100;
+                          const taxes = Math.round(sub * 0.05 * 100) / 100;
+                          setCart({
+                            ...prevCart,
+                            items: nextItems,
+                            subtotalInr: sub,
+                            taxesInr: taxes,
+                            totalInr: Math.round((sub + prevCart.deliveryFeeInr + prevCart.platformFeeInr + taxes) * 100) / 100,
+                          });
+                        }
+                        triggerGenieReaction(`Added one more ${item.name}!`, "delicious");
+                        void api
+                          .updateCartItem(item.dishId, nextQty)
+                          .then((nextCart) => setCart(nextCart))
+                          .catch(() => setCart(prevCart));
+                      }}
                       className="p-0.5 text-stone-600 hover:text-orange-600"
                     >
                       <Plus className="h-3 w-3" />
@@ -1858,10 +1910,9 @@ export default function App() {
             </button>
             <button
               data-tour="bag-btn"
-              onClick={() => setCartDrawerOpen(true)}
-              className={`relative inline-flex items-center gap-1.5 rounded-xl bg-stone-900 px-3 py-1.5 text-xs font-bold text-white transition hover:bg-orange-600 ${
-                page === "chat" || page === "explore" ? "2xl:hidden" : ""
-              }`}
+              onClick={() => setCartDrawerOpen((v) => !v)}
+              title={cartDrawerOpen ? "Close bag" : "Open bag"}
+              className="relative inline-flex items-center gap-1.5 rounded-xl bg-stone-900 px-3 py-1.5 text-xs font-bold text-white transition hover:bg-orange-600 active:scale-95"
             >
               <ShoppingBag className="h-3.5 w-3.5" />
               {cartCount}
@@ -2324,22 +2375,14 @@ export default function App() {
         </div>
       </div>
 
-      {/* ── Desktop Docked Right Cart (only on wide 2xl shopping views so middle column never squeezes) ─ */}
-      {(page === "chat" || page === "explore") && (
-        <aside data-tour="bag-panel" className="hidden w-[300px] shrink-0 border-l border-stone-200/80 bg-white 2xl:flex 2xl:flex-col">
-          {cartPanelBody}
-        </aside>
-      )}
-
-      {/* ── Slide-Over Cart Drawer (all non-2xl widths & non-shopping views) ─ */}
+      {/* ── Slide-Over Cart Drawer (all viewports — opens & closes cleanly via Bag button, X, backdrop, or Esc!) ─ */}
       {cartDrawerOpen && (
         <div
-          className={`fixed inset-0 z-[105] flex justify-end bg-black/40 backdrop-blur-xs ${
-            page === "chat" || page === "explore" ? "2xl:hidden" : ""
-          }`}
+          className="fixed inset-0 z-[105] flex justify-end bg-black/40 backdrop-blur-xs"
           onClick={() => setCartDrawerOpen(false)}
         >
           <div
+            data-tour="bag-panel"
             className="h-full w-full max-w-[320px] bg-white shadow-2xl"
             onClick={(e) => e.stopPropagation()}
           >

@@ -124,8 +124,8 @@ export function getDishVariantInfo(raw: string): {
       return {
         kind,
         label: "★ SPECIAL",
-        badgeClass: "bg-amber-500 text-stone-950 shadow-sm",
-        frameClass: "ring-2 ring-amber-400 shadow-md shadow-amber-500/25",
+        badgeClass: "bg-gradient-to-r from-amber-400 to-yellow-300 text-stone-950 border border-amber-500/80 shadow-md",
+        frameClass: "ring-2 ring-amber-400 shadow-md shadow-amber-500/30",
         imgClass: "scale-110 object-top saturate-125 contrast-110 brightness-105",
       };
     case "combo":

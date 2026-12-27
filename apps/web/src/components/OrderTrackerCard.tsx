@@ -2,7 +2,7 @@ import React, { useEffect, useState } from "react";
 import { CheckCircle2, Clock, FastForward, KeyRound, LifeBuoy, MapPin, Package, Phone, UtensilsCrossed, XCircle } from "lucide-react";
 import { api, getStoredToken } from "../api";
 import type { OrderSummary } from "../types";
-import { ReportIssueModal } from "./ReportIssueModal";
+import { ReportIssueModal, isHelpWindowExpired, SUPPORT_EMAIL } from "./ReportIssueModal";
 import { OrderReviewBox } from "./OrderReviewBox";
 import { GenieMascot, moodForOrderStatus } from "./GenieMascot";
 
@@ -304,13 +304,23 @@ export const OrderTrackerCard: React.FC<{
               Free Cancel + Refund
             </button>
           )}
-          <button
-            onClick={() => setShowIssue(true)}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-stone-200 bg-stone-50 px-2.5 py-1.5 text-xs font-semibold text-stone-700 hover:bg-stone-100"
-          >
-            <LifeBuoy className="h-3.5 w-3.5 text-emerald-600" />
-            Report Issue
-          </button>
+          {isHelpWindowExpired(order) ? (
+            <a
+              href={`mailto:${SUPPORT_EMAIL}?subject=${encodeURIComponent(`Order Help: ${order.orderId}`)}`}
+              title={`In-app reporting closes 3 hours after delivery — email ${SUPPORT_EMAIL}`}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-stone-200 bg-stone-50 px-2.5 py-1.5 text-xs font-semibold text-stone-600 hover:border-orange-300 hover:text-orange-700"
+            >
+              Email {SUPPORT_EMAIL}
+            </a>
+          ) : (
+            <button
+              onClick={() => setShowIssue(true)}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-stone-200 bg-stone-50 px-2.5 py-1.5 text-xs font-semibold text-stone-700 hover:bg-stone-100"
+            >
+              <LifeBuoy className="h-3.5 w-3.5 text-emerald-600" />
+              Report Issue
+            </button>
+          )}
         </div>
 
         {!cancellable && !isCancelled && !isDelivered && (

@@ -1130,9 +1130,25 @@ app.all("/mcp", handleMcpHttp);
 
 // ─── Static Web SPA (Single-URL deployment) ────────────────────────────────
 if (fs.existsSync(WEB_DIST_DIR)) {
-  app.use(express.static(WEB_DIST_DIR));
+  app.use(
+    "/assets",
+    express.static(path.join(WEB_DIST_DIR, "assets"), {
+      maxAge: "1y",
+      immutable: true,
+    })
+  );
+  app.use(
+    express.static(WEB_DIST_DIR, {
+      setHeaders: (res, filePath) => {
+        if (filePath.endsWith(".html")) {
+          res.setHeader("Cache-Control", "no-cache");
+        }
+      },
+    })
+  );
   app.get("/{*splat}", (req, res, next) => {
     if (req.path.startsWith("/api/") || req.path.startsWith("/mcp")) return next();
+    res.setHeader("Cache-Control", "no-cache");
     res.sendFile(path.join(WEB_DIST_DIR, "index.html"));
   });
 }

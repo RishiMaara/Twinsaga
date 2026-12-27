@@ -1,8 +1,8 @@
 import React, { useEffect, useState } from "react";
-import { AlertCircle, Camera, CheckCircle2, LifeBuoy, MessageSquare, Send, ShieldCheck, Wallet, XCircle } from "lucide-react";
+import { AlertCircle, Camera, CheckCircle2, LifeBuoy, Mail, MessageSquare, Send, ShieldCheck, Wallet, XCircle } from "lucide-react";
 import { api, getStoredToken } from "../api";
 import type { OrderSummary } from "../types";
-import { readFilesAsDataUrls, ReportIssueModal } from "./ReportIssueModal";
+import { isHelpWindowExpired, readFilesAsDataUrls, ReportIssueModal, SUPPORT_EMAIL } from "./ReportIssueModal";
 import { GenieMascot, triggerGenieReaction } from "./GenieMascot";
 
 type Ticket = Awaited<ReturnType<typeof api.getSupportTickets>>["tickets"][number];
@@ -27,6 +27,10 @@ const POLICIES = [
   {
     title: "Order never arrived",
     detail: "Ops checks rider GPS trail + 4-digit Delivery Handoff OTP before approving full or partial wallet refunds.",
+  },
+  {
+    title: "3-hour reporting window",
+    detail: `In-app claims close ${3} hours after delivery. For older orders, write to ${SUPPORT_EMAIL} with your order ID.`,
   },
   {
     title: "Two-way agent discussion",
@@ -259,6 +263,29 @@ export const SupportPage: React.FC<{ orders: OrderSummary[] }> = ({ orders }) =>
               <div className="grid gap-2.5 sm:grid-cols-2">
                 {orders.slice(0, 6).map((o) => {
                   const existingTkt = ticketByOrder.get(o.orderId);
+                  const expired = !existingTkt && isHelpWindowExpired(o);
+                  if (expired) {
+                    return (
+                      <div
+                        key={o.orderId}
+                        className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-stone-200 bg-stone-50/50 p-3 text-left opacity-85"
+                      >
+                        <div className="min-w-0 flex-1">
+                          <div className="truncate text-xs font-bold text-stone-900">{o.restaurantName}</div>
+                          <div className="text-[10.5px] text-stone-500">
+                            ₹{formatInr(o.totalInr)} • {o.status} (&gt;3h ago)
+                          </div>
+                        </div>
+                        <a
+                          href={`mailto:${SUPPORT_EMAIL}?subject=${encodeURIComponent(`Order Help: ${o.orderId}`)}`}
+                          className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg border border-stone-200 bg-white px-2.5 py-1 text-[10.5px] font-bold text-stone-600 transition hover:border-orange-300 hover:text-orange-700"
+                        >
+                          <Mail className="h-3 w-3" />
+                          Email Us
+                        </a>
+                      </div>
+                    );
+                  }
                   return (
                     <button
                       key={o.orderId}
@@ -270,7 +297,7 @@ export const SupportPage: React.FC<{ orders: OrderSummary[] }> = ({ orders }) =>
                       <div className="min-w-0 flex-1">
                         <div className="truncate text-xs font-bold text-stone-900">{o.restaurantName}</div>
                         <div className="text-[10.5px] text-stone-500">
-                          ₹{Number(o.totalInr).toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} • {o.status}
+                          ₹{formatInr(o.totalInr)} • {o.status}
                         </div>
                       </div>
                       <span
@@ -334,9 +361,13 @@ export const SupportPage: React.FC<{ orders: OrderSummary[] }> = ({ orders }) =>
                       <span>
                         {t.refundInr > 0
                           ? `Refunded ₹${formatInr(t.refundInr)}`
-                          : t.requestedRefundInr > 0
-                            ? `Pending ≤₹${formatInr(t.requestedRefundInr)}`
-                            : "₹0.00 payout"}
+                          : t.status === "REJECTED"
+                            ? "Closed • ₹0.00"
+                            : t.status === "AUTO_RESOLVED"
+                              ? "Resolved • ₹0.00"
+                              : t.requestedRefundInr > 0
+                                ? `Pending ≤₹${formatInr(t.requestedRefundInr)}`
+                                : "₹0.00 payout"}
                       </span>
                     </div>
                   </button>
@@ -404,7 +435,21 @@ export const SupportPage: React.FC<{ orders: OrderSummary[] }> = ({ orders }) =>
                     ))}
                   </div>
 
-                  {/* Customer Follow-up Reply */}
+                  {/* Customer Follow-up Reply (hidden once ticket is closed!) */}
+                  {["APPROVED_REFUNDED", "PARTIAL_REFUNDED", "REJECTED", "AUTO_RESOLVED"].includes(activeTicket.status) ? (
+                    <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-stone-200 bg-stone-50 px-3.5 py-2.5 text-xs text-stone-600">
+                      <span>
+                        This ticket is closed (<strong>{activeTicket.status}</strong>). Still need help?
+                      </span>
+                      <a
+                        href={`mailto:${SUPPORT_EMAIL}?subject=${encodeURIComponent(`Ticket ${activeTicket.id} Follow-up`)}`}
+                        className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-orange-200 bg-orange-50 px-2.5 py-1 text-[11px] font-bold text-orange-700 hover:bg-orange-100"
+                      >
+                        <Mail className="h-3 w-3" />
+                        {SUPPORT_EMAIL}
+                      </a>
+                    </div>
+                  ) : (
                   <div className="flex items-center gap-2">
                     <label className="cursor-pointer rounded-xl border border-stone-200 bg-stone-50 p-2 text-stone-600 hover:bg-stone-100" title="Add extra photo">
                       <Camera className="h-4 w-4" />
@@ -442,6 +487,7 @@ export const SupportPage: React.FC<{ orders: OrderSummary[] }> = ({ orders }) =>
                       <Send className="h-4 w-4" />
                     </button>
                   </div>
+                  )}
 
                   {panelError && (
                     <div className="rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-xs font-semibold text-red-700">

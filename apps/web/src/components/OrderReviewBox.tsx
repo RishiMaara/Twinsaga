@@ -119,9 +119,11 @@ export const OrderReviewBox: React.FC<{
       onSubmit={handleSubmit}
       className={`rounded-xl border border-stone-200/80 bg-stone-50/80 ${compact ? "p-2.5" : "p-3"} space-y-2`}
     >
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <span className="text-[11px] font-extrabold text-stone-700">Rate your food</span>
-        <div className="flex items-center gap-1">
+      <div className="flex flex-nowrap items-center justify-between gap-2 min-h-[28px]">
+        <span className="shrink-0 whitespace-nowrap text-[11px] font-extrabold text-stone-700">
+          Rate your food
+        </span>
+        <div className="flex shrink-0 items-center gap-0.5">
           {[1, 2, 3, 4, 5].map((n) => (
             <button
               key={n}
@@ -133,22 +135,20 @@ export const OrderReviewBox: React.FC<{
                 setRating(n);
                 playSound("select");
               }}
-              className="p-0.5 transition-transform hover:scale-125 active:scale-95"
+              className="flex h-6 w-6 items-center justify-center rounded transition-transform duration-150 hover:scale-110 active:scale-95"
             >
               <Star
                 className={`h-4 w-4 transition-colors ${
                   n <= displayStars
-                    ? "fill-amber-400 text-amber-500 drop-shadow-[0_0_6px_rgba(251,191,36,0.55)]"
+                    ? "fill-amber-400 text-amber-500 drop-shadow-[0_0_5px_rgba(251,191,36,0.5)]"
                     : "text-stone-300"
                 }`}
               />
             </button>
           ))}
-          {displayStars > 0 && (
-            <span className="ml-1 text-[10px] font-extrabold text-amber-700">
-              {RATING_LABELS[displayStars]}
-            </span>
-          )}
+          <span className="ml-1.5 inline-block min-w-[60px] text-right text-[10px] font-extrabold leading-none text-amber-700 whitespace-nowrap">
+            {displayStars > 0 ? RATING_LABELS[displayStars] : ""}
+          </span>
         </div>
       </div>
 

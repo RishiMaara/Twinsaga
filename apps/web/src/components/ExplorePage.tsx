@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { ArrowLeft, ArrowUpDown, CalendarClock, Check, ChevronDown, Clock, Eye, EyeOff, Flame, IndianRupee, Loader2, Lock, Plus, Search, ShieldAlert, ShieldCheck, Sparkles, Star, UtensilsCrossed, X, Zap } from "lucide-react";
+import { ArrowLeft, ArrowUpDown, CalendarClock, Check, ChevronDown, Clock, Eye, EyeOff, Flame, IndianRupee, Lock, Plus, Search, ShieldAlert, ShieldCheck, Sparkles, Star, UtensilsCrossed, X, Zap } from "lucide-react";
 import { api } from "../api";
 import { FoodImage, getDishImageUrl, getDishVariantInfo, getRestaurantImageUrl } from "../lib/foodImages";
 import { playAvatarSound, playBudgetTierSound, playSound } from "../lib/sounds";
@@ -8,6 +8,13 @@ import { GenieMascot, pickVariedLine, triggerGenieReaction } from "./GenieMascot
 import type { CartState, UserProfile } from "../types";
 
 const DISH_TIERS = ["Classic", "Deluxe", "Chef's Pick", "Royal Cut"] as const;
+
+const DESSERT_NAME_RE =
+  /\b(dessert|desserts|rasmalai|custard|gulab|jamun|halwa|kheer|ice\s*cream|brownie|cake|pastry|sweet|mithai|ladoo|laddu|jalebi|barfi|payasam|pudding|mousse|tiramisu|donut|cookie|waffle|pancake)\b/i;
+
+function isDessertDish(name: string, category?: string): boolean {
+  return DESSERT_NAME_RE.test(`${name} ${category ?? ""}`);
+}
 
 function buildAppetizingTagline(d: {
   name: string;
@@ -17,6 +24,7 @@ function buildAppetizingTagline(d: {
 }): string {
   const n = d.name.toLowerCase();
   const c = (d.category || "").toLowerCase();
+  if (isDessertDish(n, c)) return "Freshly finished sweet indulgence, packed with care.";
   if (n.includes("dosa")) return "Crisp golden roast, served hot with fresh chutneys.";
   if (n.includes("idli")) return "Steamed pillowy-soft & paired with warm sambar.";
   if (n.includes("upma") || n.includes("pongal")) return "Comforting roasted grains tempered with aromatic ghee.";
@@ -28,11 +36,10 @@ function buildAppetizingTagline(d: {
   if (n.includes("thali")) return "Balanced platter of house curries, bread & sides.";
   if (n.includes("salad") || n.includes("bowl") || c.includes("healthy")) return "Fresh, crisp greens tossed in zingy house dressing.";
   if (n.includes("paratha") || n.includes("chole") || n.includes("naan") || n.includes("roti")) return "Warm, flaky comfort paired with rich slow-cooked masala.";
-  if (c.includes("dessert") || n.includes("cake") || n.includes("gulab") || n.includes("ice cream") || n.includes("brownie") || n.includes("halwa")) return "Freshly finished sweet indulgence, packed with care.";
   if (d.jainFriendly) return "Clean, sattvik preparation with zero onion or garlic.";
   if (d.spiceLevel >= 4) return "Bold fiery spices balanced with fresh aromatic herbs.";
   if (d.spiceLevel >= 2) return "Warmly spiced house favorite cooked fresh to order.";
-  return "Mild, freshly prepared kitchen classic ready to enjoy.";
+  return "Freshly prepared kitchen classic ready to enjoy.";
 }
 
 const SORT_OPTIONS: Array<{
@@ -299,6 +306,13 @@ function getAddBurstMeta(dish: MenuDish): {
       label: "+1 Classic",
       mood: "delicious",
       badgeClass: "border-emerald-400 bg-emerald-50 text-emerald-800",
+    };
+  }
+  if (isDessertDish(dish.name, dish.category)) {
+    return {
+      label: "+1 Sweet Treat",
+      mood: "delicious",
+      badgeClass: "border-pink-400 bg-pink-50 text-pink-800",
     };
   }
   if (dish.spiceLevel >= 3) {
@@ -746,14 +760,20 @@ export const ExplorePage: React.FC<{
       );
       if (!ok) return;
     }
+    // Fire burst + sound INSTANTLY on click so adding feels snappy even on remote Vercel/Neon round-trips!
+    triggerAddBurst({ id: d.dishId, name: d.name, spiceLevel: d.spiceLevel });
+    playSound("add");
     setAddingQuickDishId(d.dishId);
     try {
       const cart = await api.addToCart(d.dishId, 1, switching);
       onCartChanged(cart);
-      triggerAddBurst({ id: d.dishId, name: d.name, spiceLevel: d.spiceLevel });
-      playSound("add");
       triggerGenieReaction(`Yum! Added ${d.name} from ${d.restaurantName}!`, "delicious", undefined, true);
     } catch (e) {
+      setBurstMap((prev) => {
+        const copy = { ...prev };
+        delete copy[d.dishId];
+        return copy;
+      });
       const msg = e instanceof Error ? e.message : "Could not add dish";
       triggerGenieReaction(msg, "alarm");
     } finally {
@@ -1129,7 +1149,7 @@ export const ExplorePage: React.FC<{
                       )}
                       {d.safeForUser && (
                         <span className="pointer-events-none absolute right-1 top-1 rounded-full bg-stone-900/80 px-1.5 py-0.5 text-[8.5px] font-black leading-none text-white opacity-0 shadow-sm backdrop-blur transition-all duration-200 group-hover/dish:opacity-100">
-                          {d.spiceLevel >= 4 ? "🔥 Hot" : "♥ Yum"}
+                          {isDessertDish(d.name, d.category) ? "🍰 Sweet" : d.spiceLevel >= 4 ? "🔥 Hot" : "♥ Yum"}
                         </span>
                       )}
                     </div>
@@ -1200,7 +1220,11 @@ export const ExplorePage: React.FC<{
                           Jain
                         </span>
                       )}
-                      {d.spiceLevel >= 2 && (
+                      {isDessertDish(d.name, d.category) ? (
+                        <span className="inline-flex items-center gap-0.5 rounded-full bg-pink-50 px-2 py-0.5 font-bold text-pink-700">
+                          🍰 Sweet
+                        </span>
+                      ) : d.spiceLevel >= 2 && (
                         <span className="inline-flex items-center gap-0.5 rounded-full bg-orange-100 px-2 py-0.5 font-bold text-orange-700">
                           <Flame className="h-2.5 w-2.5" /> {d.spiceLevel >= 4 ? "Fiery" : "Spicy"} ({d.spiceLevel}/5)
                         </span>
@@ -1402,16 +1426,24 @@ export const ExplorePage: React.FC<{
         {/* Interactive Search & Animated Quick Filter Bar */}
         <div className="flex flex-wrap items-center gap-2.5">
           <div data-tour="explore-search" className="explore-search-shell group/srch relative flex-1 min-w-[220px] rounded-2xl border border-stone-200 bg-white transition-all duration-200">
-            {searchLoading ? (
-              <Loader2 className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 animate-spin text-orange-500" />
-            ) : (
-              <Search
-                className={`pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 transition-all duration-200 ${
-                  query.trim()
+            <Search
+              className={`pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 transition-all duration-200 ${
+                searchLoading
+                  ? "animate-pulse scale-110 text-orange-500"
+                  : query.trim()
                     ? "scale-110 text-orange-500"
                     : "text-stone-400 group-focus-within/srch:scale-110 group-focus-within/srch:text-orange-500"
-                }`}
-              />
+              }`}
+            />
+            {searchLoading && (
+              <span
+                aria-hidden="true"
+                className="pointer-events-none absolute right-10 top-1/2 flex -translate-y-1/2 items-center gap-0.5"
+              >
+                <span className="h-1 w-1 animate-bounce rounded-full bg-orange-500" />
+                <span className="h-1 w-1 animate-bounce rounded-full bg-orange-500" style={{ animationDelay: "120ms" }} />
+                <span className="h-1 w-1 animate-bounce rounded-full bg-orange-500" style={{ animationDelay: "240ms" }} />
+              </span>
             )}
             <input
               value={query}
@@ -1694,7 +1726,11 @@ export const ExplorePage: React.FC<{
                       <div className="mt-1.5 flex items-center justify-between gap-2">
                         <div className="flex items-center gap-1.5">
                           <span className="text-xs font-extrabold text-stone-900">₹{d.priceInr.toFixed(0)}</span>
-                          {d.spiceLevel >= 2 && (
+                          {isDessertDish(d.name, d.cuisine) ? (
+                            <span className="rounded bg-pink-50 px-1.5 py-0.5 text-[9.5px] font-bold text-pink-700">
+                              🍰 Sweet
+                            </span>
+                          ) : d.spiceLevel >= 2 && (
                             <span className="text-[10px]" title={`Spice ${d.spiceLevel}/5`}>
                               {"🌶️".repeat(Math.min(3, d.spiceLevel))}
                             </span>

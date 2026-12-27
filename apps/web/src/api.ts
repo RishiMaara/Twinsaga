@@ -445,6 +445,19 @@ export const api = {
       method: "POST",
       body: JSON.stringify(payload),
     }),
+  updateGroupParticipant: (
+    code: string,
+    payload: {
+      participantName: string;
+      avatarId?: string;
+      participantDiet?: string;
+      participantAllergens?: string[];
+    }
+  ) =>
+    apiFetch<Record<string, unknown>>(`/api/group-orders/${encodeURIComponent(code)}/participant`, {
+      method: "PATCH",
+      body: JSON.stringify(payload),
+    }),
   updateGroupItem: (code: string, itemId: string, quantity: number) =>
     apiFetch<Record<string, unknown>>(
       `/api/group-orders/${encodeURIComponent(code)}/items/${encodeURIComponent(itemId)}`,

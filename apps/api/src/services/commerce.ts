@@ -981,10 +981,12 @@ export async function addToCart(
     await db.delete(schema.cartItems).where(eq(schema.cartItems.cartId, cart.id));
   }
 
-  await db
-    .update(schema.carts)
-    .set({ restaurantId: rest.id, updatedAt: new Date() })
-    .where(eq(schema.carts.id, cart.id));
+  if (cart.restaurantId !== rest.id) {
+    await db
+      .update(schema.carts)
+      .set({ restaurantId: rest.id, updatedAt: new Date() })
+      .where(eq(schema.carts.id, cart.id));
+  }
 
   const existingItem = await db
     .select()

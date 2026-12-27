@@ -10,6 +10,12 @@ A running, honest engineering diary of real bugs caught during live testing, roo
 
 | # | Date | Area | Issue | Status |
 |---|------|------|-------|--------|
+| 65 | 2026-12-27 | Vercel Button Speed & Asset Caching | Bag & Group Bag `+/-` waited on remote Neon round-trips; `groupOrders.ts` looped N sequential `UPDATE`s; `addToCart` wrote redundant `UPDATE carts`; hashed `/assets/*` lacked `immutable` cache headers | Verified green (pushing) |
+| 64 | 2026-12-27 | Group Order Live Profile Sync / Full Descriptions / Group Chat Rules | Avatar, diet & allergen changes waited until next dish click to update bag items & pills; dish descriptions clipped with `line-clamp-1` at `10px`; Group Chat AI pushed `"Preview & Checkout"` instead of asking `"May I add it to the shared bag?"` & suggested ₹395 for under ₹300 | Verified green (local) |
+| 63 | 2026-12-27 | Dark-Mode Indicator Dots / `★ SPECIAL` Badge / Group Chat Dark BG / Blocked Grouping + Hide | `[class*=" bg-orange-50"]` accidentally matched `-500` turning orange nav dots, emerald `MCP Live` dot, and amber `★ SPECIAL` badge dark/muddy; Group Chat header & body stayed pale grey in dark mode; blocked dishes mixed inline with no hide switch | Verified green (local) |
+| 63 | 2026-12-27 | Dark-Mode Indicator Dots / `★ SPECIAL` Badge / Group Chat Dark BG / Blocked Grouping + Hide | `[class*=" bg-orange-50"]` accidentally matched `-500` turning orange nav dots, emerald `MCP Live` dot, and amber `★ SPECIAL` badge dark/muddy; Group Chat header & body stayed pale grey in dark mode; blocked dishes mixed inline with no hide switch | Verified green (local) |
+| 62 | 2026-12-27 | Star Hover Wobble / Search Arc Icon / Closed Ticket Reply / 3h Help Rule / Instant Add | Hovering rating stars shifted/wrapped vertically; `Loader2` arc looked like a broken search icon; `REJECTED` ticket showed `Pending ≤₹360.15` & active reply box; no 3h post-delivery Help cutoff (`support@twiggy.demo`); search `+ Add` waited for remote DB round-trip before animating | Verified green (local) |
+| 61 | 2026-12-27 | Collapsible `Bag` on All Viewports / Dessert `"Spice: Mild"` Fix | Empty `Bag (0)` stayed permanently docked open on `2xl:` screens with no close button; desserts (`Rasmalai`, `Fruit Custard`) showed `Spice: Mild` from official dataset `spice=2` ("mild") | Verified green (local) |
 | 60 | 2026-12-27 | Button SFX Restored / Global Dark Pastel Sweep / Header Incognito Pill | Merging SFX into Voice silenced all button clicks when TTS Voice was OFF; `bg-red-50/70` stayed pale pink under white dark-mode text (`Live Audit Stream`); `Incognito` buried inside Bag drawer & `"turn on incognito"` ran LLM order preview | Verified green (local) |
 | 59 | 2026-12-27 | `schedule_order` Stale Preview & AM/PM Silent Jump | Scheduling emitted a stale `ORDER PREVIEW` button over an emptied cart (clicking Confirm errored `Cart is empty..`); `parseScheduleTimeIst("11 33")` near 11:32–11:33 AM silently jumped 12h to `11:33 PM` | Verified green (local) |
 | 58 | 2026-12-27 | `schedule_order` 15th MCP Tool / Variant Badges / Search `Tab` / Burst & Toast Overlap | Genie chat claimed no scheduling feature existed (`"schedule for 10 52"`); `Matching Dishes` lacked `COMBO`/`LARGE`/`★ SPECIAL` badges & `Tab` suggestion fill; bursting card & translucent toast overlapped adjacent cards | Verified green (local) |
@@ -74,6 +80,86 @@ A running, honest engineering diary of real bugs caught during live testing, roo
 ---
 
 ## Detailed Entries
+
+### #65 — Vercel Button Speed, Optimistic Bag Controls, Batched SQL & Immutable Asset Caching
+- **Requested:** 2026-12-27 (18:10 IST)
+- **Bottlenecks Found:**
+  1. `App.tsx` Bag Drawer & `GroupOrderView.tsx` Shared Bag `+/-` buttons waited for full Vercel→Neon Postgres round-trips before updating quantities and totals.
+  2. `groupOrders.ts` (`POST /:code/items` and `PATCH /:code/participant`) looped N sequential `UPDATE` queries instead of 1 batched `inArray(...)` query.
+  3. `commerce.ts` (`addToCart`) ran an unnecessary `UPDATE carts SET restaurant_id = ...` even when already on the same restaurant.
+  4. `apps/api/src/index.ts` served hashed `/assets/*` without `Cache-Control: immutable` headers (causing redundant revalidation round-trips).
+- **Fixes Applied:**
+  1. **0ms Optimistic `+/-` UI (`App.tsx`, `GroupOrderView.tsx`):** Immediately updates item quantity, line total, subtotal, GST, and total with automatic rollback on API error.
+  2. **Single-query batching (`groupOrders.ts`):** Replaced both row-by-row `UPDATE` loops with one `inArray(schema.groupOrderItems.id, ...)`.
+  3. **Skip redundant cart `UPDATE` (`commerce.ts`):** Only updates `carts.restaurant_id` when switching restaurants.
+  4. **Immutable hashed assets (`index.ts`):** Added `maxAge: "1y", immutable: true` on `/assets/*` and `no-cache` on `index.html` so deploys roll out immediately while JS/CSS/images stay instant.
+- **Status:** Verified green (`typecheck` 4/4, `vitest` 120/120, full build `index-FM7tSVru.js` / `index-eUDwsc2y.css`). Pushing to `origin/main`.
+
+---
+
+### #64 — Group Order Instant Avatar/Diet/Allergen Sync, Unclipped Descriptions & Strict Group Chat Rules
+- **Found:** 2026-12-27 (12:50 IST) — 5 user screenshots
+- **Root Causes Found:**
+  1. **Stale avatar/diet/allergens in Shared Bag (`GroupOrderView.tsx`, `groupOrders.ts`):** Clicking an avatar, diet, or editing allergens never updated existing rows in `group_order_items` — changes only appeared after clicking `+` on another dish!
+  2. **Clipped descriptions (`GroupOrderView.tsx`, `index.css`):** `line-clamp-1 text-[10px]` clipped descriptions to `"Coastal-spiced catch cooked fre..."` and dimmed them in dark mode.
+  3. **Group Chat checkout spam (`groupOrders.ts:252`):** Our own Group Chat system prompt literally instructed Gemini to *"Always direct the host to click **Preview & Checkout**"*, and suggestion queries bypassed deterministic menu filtering — causing `"Suggest spicy veg under 300"` to push `"Preview & Checkout"` on a ₹395 dish!
+- **Fixes Applied:**
+  1. **`PATCH /api/group-orders/:code/participant` + `POST /:code/items` sync + optimistic UI (`groupOrders.ts`, `api.ts`, `GroupOrderView.tsx`):** Avatar & diet clicks sync immediately (0ms optimistic + Postgres + SSE broadcast `participant_updated`); allergen edits debounce-sync (450ms); changing name intentionally lets a new participant join without overwriting another friend's rows; `loadGroupRoom` flags `conflictReason` if an existing item conflicts with a newly narrowed diet/allergen; added `<CharacterAvatar />` to slide-over Shared Bag drawer too.
+  2. **Readable unclipped dish titles & descriptions (`GroupOrderView.tsx`, `index.css`):** Removed `line-clamp-1` & `truncate`, upgraded description to `text-[11px] leading-snug text-stone-600`, boosted dark-mode `.dish-desc-text` contrast to `rgba(231, 229, 228, 0.88)`.
+  3. **Strict Group Chat AI rules (`groupOrders.ts`):** Rewrote prompt to explicitly forbid `"Preview & Checkout"` / `"lock in"` during chat & suggestions and ask **only `"May I add it to the shared bag?"`**; routed suggestion queries deterministically with honest no-match fallbacks (never pretending ₹395 is under ₹300), deduped dishes, sweet labeling on desserts, and added `sanitizeGroupChatReply` safety strip on LLM output.
+- **Status:** Verified green (local `http://127.0.0.1:3000`, `index-B1NAIDRa.js` / `index-eUDwsc2y.css`). Not yet pushed to `origin/main`.
+
+---
+
+### #63 — Dark-Mode `-500` Dot Clobber Fix, Crisp `★ SPECIAL` Badge, Group Chat Dark Canvas & Blocked Dish Grouping + Hide Switch
+- **Found:** 2026-12-27 (12:45 IST) — 5 user screenshots
+- **Root Causes Found:**
+  1. **Dark/muddy dots & badges (`index.css`):** `[class*=" bg-orange-50"]`, `[class*=" bg-emerald-50"]`, and `[class*=" bg-amber-50"]` matched **`bg-orange-500`**, **`bg-emerald-500`**, and **`bg-amber-500`** (`50` is a prefix of `500`!) — darkening the active nav dot, `MCP Live` dot, and `★ SPECIAL` badge!
+  2. **Group Chat dark mode washout (`GroupOrderView.tsx`):** `from-orange-50/80 via-amber-50/60 to-white` header and `bg-[#FBF8F3]/70` message canvas stayed bright pale grey behind white dark-mode text.
+- **Fixes Applied:**
+  1. **`index.css`:** Tightened every pastel sweep rule to exact boundaries (`[class~="bg-X-50"], [class^="bg-X-50/"], [class*=" bg-X-50/"]`) — zero accidental matches on `-500`–`-900` dots or buttons!
+  2. **`foodImages.tsx`:** Upgraded `★ SPECIAL` badge to crisp golden gradient (`from-amber-400 to-yellow-300 text-stone-950 border border-amber-500/80`).
+  3. **`GroupOrderView.tsx` + `index.css`:** Added dark `.group-chat-header` & `.group-chat-body` canvas rules; grouped **safe dishes first** and **blocked dishes cleanly at the bottom** (not collapsed!) with a dedicated `Blocked for your profile (N)` header; added a **`Hide blocked`** toggle switch right beside the menu title.
+- **Status:** Rebuilding & verifying locally. Not yet pushed to `origin/main`.
+
+---
+
+### #63 — Dark-Mode `-500` Dot Clobber Fix, Crisp `★ SPECIAL` Badge, Group Chat Dark Canvas & Blocked Dish Grouping + Hide Switch
+- **Found:** 2026-12-27 (12:45 IST) — 5 user screenshots
+- **Root Causes Found:**
+  1. **Dark/muddy dots & badges (`index.css`):** `[class*=" bg-orange-50"]`, `[class*=" bg-emerald-50"]`, and `[class*=" bg-amber-50"]` matched **`bg-orange-500`**, **`bg-emerald-500`**, and **`bg-amber-500`** (`50` is a prefix of `500`!) — darkening the active nav dot, `MCP Live` dot, and `★ SPECIAL` badge!
+  2. **Group Chat dark mode washout (`GroupOrderView.tsx`):** `from-orange-50/80 via-amber-50/60 to-white` header and `bg-[#FBF8F3]/70` message canvas stayed bright pale grey behind white dark-mode text.
+- **Fixes Applied:**
+  1. **`index.css`:** Tightened every pastel sweep rule to exact boundaries (`[class~="bg-X-50"], [class^="bg-X-50/"], [class*=" bg-X-50/"]`) — zero accidental matches on `-500`–`-900` dots or buttons!
+  2. **`foodImages.tsx`:** Upgraded `★ SPECIAL` badge to crisp golden gradient (`from-amber-400 to-yellow-300 text-stone-950 border border-amber-500/80`).
+  3. **`GroupOrderView.tsx` + `index.css`:** Added dark `.group-chat-header` & `.group-chat-body` canvas rules; grouped **safe dishes first** and **blocked dishes cleanly at the bottom** (not collapsed!) with a dedicated `Blocked for your profile (N)` header; added a **`Hide blocked`** toggle switch right beside the menu title.
+- **Status:** Rebuilding & verifying locally. Not yet pushed to `origin/main`.
+
+---
+
+### #62 — Locked Rating Stars, Clean Search Pulse, Closed Ticket Lock, 3-Hour Help Cutoff (`support@twiggy.demo`) & Instant Optimistic `+ Add`
+- **Found:** 2026-12-27 (12:39 IST) — 3 user screenshots
+- **Fixes Applied:**
+  1. **Rating Stars Layout Lock (`OrderReviewBox.tsx`):** Switched to `flex-nowrap`, fixed `min-h-[28px]`, fixed `min-w-[60px]` label slot, and smooth `scale-110` so stars never wrap or wobble when sliding across ratings.
+  2. **Search Icon Polish (`ExplorePage.tsx`):** Replaced incomplete spinning `Loader2` arc with a complete pulsing `Search` icon + subtle 3-dot progress indicator before `X`.
+  3. **Closed Support Ticket Lock & Badge Fix (`SupportPage.tsx`):** Closed tickets (`APPROVED_REFUNDED`, `PARTIAL_REFUNDED`, `REJECTED`, `AUTO_RESOLVED`) now hide the reply input box and show a closed banner with **`mailto:support@twiggy.demo`**. Fixed `REJECTED` tickets falsely reading `Pending ≤₹360.15` → now read **`Closed • ₹0.00`**.
+  4. **3-Hour Post-Delivery Help Cutoff (`ReportIssueModal.tsx`, `OrdersPage.tsx`, `OrderTrackerCard.tsx`, `SupportPage.tsx`):** Added `isHelpWindowExpired(order)` (`> 3h` past estimated delivery). Expired orders swap in-app Help/Report Issue for **`Email Help` (`support@twiggy.demo`)** while keeping existing threads readable.
+  5. **Instant Optimistic Search `+ Add` (`ExplorePage.tsx`):** Triggers burst animation & sound immediately on click (rolls back burst only on server rejection), removing perceived round-trip lag on remote Vercel/Neon calls.
+- **Status:** Verified green (local `http://127.0.0.1:3000`, `index-BqdqsZKZ.js`). Not yet pushed to `origin/main`.
+
+---
+
+### #61 — Collapsible `Bag` Drawer Across All Screen Widths & Zero `"Spice: Mild"` on Desserts
+- **Found:** 2026-12-27 (12:29 IST) — 2 user screenshots (`Bag (0)` stuck open on `2xl:`, `Rasmalai` / `Fruit Custard` showing `Spice: Mild`) + scroll-motion clarification
+- **Fixes Applied:**
+  1. **Bag Closes Cleanly Everywhere (`App.tsx`):** Removed the permanently-pinned `2xl:` empty Bag column so the header **`Bag`** pill toggles the slide-over drawer open/closed across ALL screen widths (`Bag (N)` header inside drawer, `X`, empty backdrop, and `Esc` all close it).
+  2. **Dessert Spice Guard (`genieAgent.ts`, `ExplorePage.tsx`, `GroupOrderView.tsx`):**
+     - `genieAgent.ts`: Added hard prompt rule, sent `taste: "Sweet"` (omitting `spice`) to the LLM on dessert items from `get_menu`, and added a deterministic `sanitizeDessertSpiceLines` pass before SSE streaming/DB storage converting `| Spice: Mild` on desserts (`Rasmalai`, `Fruit Custard`, `Gulab Jamun`, `Halwa`, `Kheer`, `Cake`, `Brownie`, `Ice Cream`, etc.) to **`| Sweet`**.
+     - `ExplorePage.tsx` & `GroupOrderView.tsx`: Added shared `isDessertDish()` covering all Indian & global sweets so zero dessert cards display `🌶️`, `Spicy`, `+1 Fiery Pick`, or `"Mild"`.
+- **Scroll Behavior Note:** Verified zero scroll-linked parallax/JS motion exists in the codebase; minor vertical text shimmer when scrolling fast is Chromium/Windows elastic overscroll + sub-pixel repaint under `backdrop-blur` (plus Genie's intentional idle `±4px` `genie-float` bob).
+- **Status:** Verified green (local `http://127.0.0.1:3000`, `index-BrYDCeY1.js`). Not yet pushed to `origin/main`.
+
+---
 
 ### #60 — Always-ON Button Click Sounds, Global Dark-Mode Opacity Sweep & Animated Header `Incognito` Pill
 - **Found:** 2026-12-27 (11:42 IST) — 2 user screenshots

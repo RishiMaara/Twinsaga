@@ -4,6 +4,17 @@ import { AlertTriangle, Camera, CheckCircle2, Clock, CreditCard, PackageX, Shiel
 import { api } from "../api";
 import type { OrderSummary } from "../types";
 
+export const SUPPORT_EMAIL = "support@twiggy.demo";
+export const HELP_WINDOW_HOURS = 3;
+
+export function isHelpWindowExpired(order: { status: string; placedAt: string; etaMin?: number }): boolean {
+  if (order.status !== "DELIVERED") return false;
+  const placedMs = new Date(order.placedAt).getTime();
+  if (!Number.isFinite(placedMs)) return false;
+  const deliveredEstMs = placedMs + (order.etaMin ?? 0) * 60_000;
+  return Date.now() - deliveredEstMs > HELP_WINDOW_HOURS * 3_600_000;
+}
+
 const inrFmt = new Intl.NumberFormat("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const formatInr = (n: number | string | null | undefined) => {
   const num = Number(n ?? 0);
