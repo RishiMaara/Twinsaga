@@ -9,20 +9,35 @@ Twiggy Genie runs as a **single unified TypeScript service** serving all three r
 - **Remote Streamable HTTP MCP Server (`/mcp`)** — Official `@modelcontextprotocol/sdk` (`registerTool`), stateless per-request Bearer auth (`WWW-Authenticate`), exposing all **8 mandatory tools** plus 5 safe helpers (13 tools total) with typed Zod `inputSchema`, `outputSchema`, MCP `annotations`, and telemetry on every tool.
 
 ```mermaid
-flowchart TB
-    EXT[Claude Desktop / Cursor / MCP Inspector / Eval Harness] -->|Bearer Token| MCP["/mcp (Streamable HTTP)"]
-    UI[Genie Web App] -->|REST + SSE| API["/api/* (Express)"]
-    UI -->|Chat SSE| AGENT[Genie Agent Orchestrator]
-    AGENT -->|Official MCP Client SDK + User Bearer Token| MCP
-    AGENT --> GATE[Server-Side Turn Confirmation Gate]
-    API --> RL[Sliding-Window Rate Guard + X-Request-Id]
-    MCP --> POLICY[Shared Policy & Guardrail Engine\npackages/shared]
-    RL --> POLICY
-    POLICY --> DB[(PostgreSQL — Drizzle ORM)]
-    API --> SIM[Order Lifecycle Simulator]
-    SIM -->|SSE Push| UI
-    MCP --> TEL[Ring-Buffer Telemetry & Audit Bus]
-    TEL --> ARCH["/architecture Live Console"]
+flowchart TD
+    Ext["Claude Desktop / Cursor /<br/>MCP Inspector / Eval Harness"]
+    Web["Genie Web App (React SPA)"]
+    Rate["Sliding-Window Rate Guard<br/>+ X-Request-Id"]
+    Orch["Genie Agent Orchestrator"]
+    Gate["Server-Side Turn<br/>Confirmation Gate"]
+    MCP["/mcp (Streamable HTTP)"]
+    API["/api/* (Express)"]
+    Sim["Order Lifecycle Simulator<br/>(On-Read + Timer Sync)"]
+    Policy["Shared Policy & Guardrail Engine<br/>(packages/shared)"]
+    DB[("PostgreSQL — Drizzle ORM")]
+    Bus["Ring-Buffer Telemetry<br/>& Audit Bus"]
+    Console["/architecture Live Console"]
+
+    Ext -->|"Bearer Token"| Rate
+    Web -->|"REST + Chat SSE"| Rate
+    Rate --> MCP
+    Rate --> API
+    API --> Orch
+    Orch --> Gate
+    Gate -->|"Official MCP Client SDK +<br/>User Bearer Token"| MCP
+    API --> Policy
+    MCP --> Policy
+    Policy --> DB
+    Sim <--> DB
+    Sim -->|"SSE Push"| Web
+    MCP --> Bus
+    API --> Bus
+    Bus --> Console
 ```
 
 ---
@@ -59,7 +74,7 @@ sequenceDiagram
     U->>M: place_order(confirmation_id, confirm_high_value)
     M->>DB: TX: check owner, unexpired, unused, hash match, open, safe, HV gate
     M->>DB: UPDATE consumed_at=now() WHERE consumed_at IS NULL
-    M->>DB: Insert order + items + event; clear cart; COMMIT
+    M->>DB: Insert order, items, and event + clear cart + COMMIT
 ```
 
 1. **Forged / missing IDs fail** (`INVALID_CONFIRMATION_ID`).
@@ -84,8 +99,9 @@ sequenceDiagram
 
 ## 5. Ask vs. Act Policy (Walkthrough Q2)
 
-- **Act immediately** when the user provides actionable constraints (e.g., *"spicy veg under ₹300, no peanuts"*, *"make it two"*, *"swap paneer for milder"*).
-- **Ask exactly one crisp clarifying question** (without mutating the cart!) when the request is genuinely ambiguous (*"something nice"*, *"order food"*, *"make it two"* with an empty cart).
+- **Ask first (`0` tools, no cart changes)** when the request is genuinely ambiguous (*"something nice"*, *"surprise me for dinner"*, *"make it two"* on an empty cart) — asks exactly one crisp clarifying question.
+- **Browse / list read-only (`search_restaurants` / `get_menu` only; `add_to_cart` blocked in code!)** when the user asks to discover, find, show, or suggest options (*"Show me spicy dinner options under ₹300"*, *"Find me a Jain dinner under ₹250"*).
+- **Act immediately (`add_to_cart → preview_order`)** when the user includes an ordering verb plus actionable constraints (*"Order something spicy under ₹300 in 30 minutes, no peanuts"*, *"Thoda teekha kuch veg 300 ke andar bhejo"*), honoring `max_eta`, fee/GST budget buffer, diet, and allergens.
 
 ---
 
@@ -99,7 +115,7 @@ sequenceDiagram
 | **Stateless Streamable HTTP `/mcp`** | `sessionIdGenerator: undefined` per-request MCP server | Sticky in-memory MCP sessions | Scales horizontally, survives restarts/cold starts cleanly, works across Claude Desktop, Cursor, MCP Inspector & automated eval harnesses |
 | **Resilient LLM key pool & fast-paths** | Round-robin `GEMINI_API_KEYS` circuit breaker (`401`/`403` 30m, `429` `Retry-After`/60s–10m, `5xx`/timeout 15s–60s) + `gemini-3.5-flash-lite → 3.5-flash → 3-flash-preview` + deterministic Express Preview/Checkout fast-paths & planner fallback | Single hardcoded LLM key/model | Eliminates duplicate preview cards, keeps checkout instant & deterministic, survives `429`/`503` spikes cleanly, and stays runnable without paid keys |
 | **Evidence photos via client `<canvas>` compression** | Resizes to max `1024px`, JPEG `0.72` (~50–90 KB) stored as validated data URLs (max 3) in Postgres JSONB with mandatory `≥10`-char description (`HTTP 400`) | Raw 4 MB PNG uploads or S3 bucket | Fast claim submission (<1s) with zero extra cloud credentials needed for evaluators running locally or in Docker |
-| **In-memory telemetry ring buffer** | Last 120 events + atomic counters + masked Gemini key-pool health in `telemetry.ts` | Prometheus / OpenTelemetry stack | Zero-infra real-time observability in `/architecture` for the build challenge |
+| **In-memory telemetry ring buffer** | Last 120 events + atomic counters + slot-only Gemini key-pool health (`Key Slot #1–#3`, zero key characters) in `telemetry.ts` | Prometheus / OpenTelemetry stack | Zero-infra real-time observability in `/architecture` for the build challenge |
 
 ---
 
