@@ -10,7 +10,8 @@ A running, honest engineering diary of real bugs caught during live testing, roo
 
 | # | Date | Area | Issue | Status |
 |---|------|------|-------|--------|
-| 68 | 2026-12-27 | P0 MCP `-32602` `cancel_order`/`track_order`/`get_order_history` Schema + P1 Post-Cancel Fast-Path | `TrackOrderOutputShape` missed `stageDurationMin` & `stageSchedule` (causing MCP `-32602` on `cancel_order` & `track_order`); `OrderHistoryOutputShape` missed `isIncognito`; `"Compare the top 10 biryani kitchens..."` matched `kitchen_note` after a cancelled order | Verified locally (pushing) |
+| 69 | 2026-12-27 | Duplicate `ORDER CANCELLED` Card | `track_order` + `cancel_order` in one turn both pushed `order_status` cards for the same `orderId` | Verified & pushed |
+| 68 | 2026-12-27 | P0 MCP `-32602` `cancel_order`/`track_order`/`get_order_history` Schema + P1 Post-Cancel Fast-Path | `TrackOrderOutputShape` missed `stageDurationMin` & `stageSchedule` (causing MCP `-32602` on `cancel_order` & `track_order`); `OrderHistoryOutputShape` missed `isIncognito`; `"Compare the top 10 biryani kitchens..."` matched `kitchen_note` after a cancelled order | Verified live (`f0d2c08`) |
 | 67 | 2026-12-27 | Web Bundle Code-Splitting / Demo Account Reset | Single `501.8 kB` JS bundle triggered Vite chunk-size warning; live `demo@twiggy.app` drifted during manual testing | Verified live (`8d57891`) |
 | 66 | 2026-12-27 | Support Ops Speed / Dessert & Cuisine Filters / Zero-Lag Group / Incognito Hide / Group Import Conflict + Chat Transcript | Support reject/approve waited on round-trips; `desert`/`chinesse` typos & cuisine searches hid restaurant cards or showed blank state in cities lacking that cuisine; Group `+`/`Remove` lagged; delivered Incognito orders lingered 3h; `Import to Host Cart` silently wiped existing cart without importing member breakdown & chat history | Verified green (local) |
 | 65 | 2026-12-27 | Vercel Button Speed & Asset Caching | Bag & Group Bag `+/-` waited on remote Neon round-trips; `groupOrders.ts` looped N sequential `UPDATE`s; `addToCart` wrote redundant `UPDATE carts`; hashed `/assets/*` lacked `immutable` cache headers | Verified live (`d788343`) |
@@ -83,6 +84,14 @@ A running, honest engineering diary of real bugs caught during live testing, roo
 ---
 
 ## Detailed Entries
+
+### #69 — Deduplicate `order_status` / `order_placed` Cards Per `orderId`
+- **Found:** 2026-12-27 (20:05 IST) — 1 user screenshot (`Cancel my order` rendered 2 identical `ORDER CANCELLED` cards)
+- **Root Cause:** `genieAgent.ts` pushed an `order_status` card for both `track_order` and `cancel_order` in the same turn, and `App.tsx` rendered every card without deduplicating by `orderId`.
+- **Fix:** Replace any earlier `order_status`/`order_placed` card with the same `orderId` in `genieAgent.ts` AND keep only the latest card per `orderId` in `App.tsx` (also collapses existing historical duplicate messages immediately).
+- **Status:** Built cleanly (`0` errors, `0` warnings, `index-B1dSrkVO.js`) and pushed to `origin/main`.
+
+---
 
 ### #68 — P0 MCP `-32602` `outputSchema` Alignment (`cancel_order`, `track_order`, `get_order_history`) & P1 `orderLogicGuard` Shopping Bypass
 - **Found:** 2026-12-27 (19:56 IST) — adversarial stress-test #12

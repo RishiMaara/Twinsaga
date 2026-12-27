@@ -2304,9 +2304,18 @@ export default function App() {
                               }
 
                               if (card.type === "order_placed" || card.type === "order_status") {
+                                const oid = String(card.orderId ?? "");
+                                const hasNewerSameOrder =
+                                  Boolean(oid) &&
+                                  msg.cards!.slice(ci + 1).some(
+                                    (later) =>
+                                      (later.type === "order_placed" || later.type === "order_status") &&
+                                      String(later.orderId ?? "") === oid
+                                  );
+                                if (hasNewerSameOrder) return null;
                                 return (
                                   <OrderTrackerCard
-                                    key={ci}
+                                    key={oid || ci}
                                     initialOrder={card as unknown as OrderSummary}
                                     onUpdated={() => void api.getOrders().then((o) => setOrders(o.orders))}
                                   />

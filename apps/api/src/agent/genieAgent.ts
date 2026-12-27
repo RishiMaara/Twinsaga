@@ -731,7 +731,18 @@ export async function runGenieTurn(input: GenieChatInput): Promise<GenieChatOutp
       cards.push(card);
       onEvent?.({ type: "card", data: card });
     } else if (!parsed.isError && (name === "track_order" || name === "cancel_order")) {
-      const card = { type: "order_status", ...parsed.data };
+      const card = { type: "order_status", ...parsed.data } as Record<string, unknown> & { type: string };
+      const oid = String(card.orderId ?? "");
+      if (oid) {
+        for (let i = cards.length - 1; i >= 0; i--) {
+          if (
+            (cards[i].type === "order_status" || cards[i].type === "order_placed") &&
+            String(cards[i].orderId ?? "") === oid
+          ) {
+            cards.splice(i, 1);
+          }
+        }
+      }
       cards.push(card);
       onEvent?.({ type: "card", data: card });
     } else if (!parsed.isError && name === "search_restaurants") {
