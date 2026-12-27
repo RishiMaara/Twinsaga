@@ -1614,12 +1614,11 @@ export async function getOrderHistory(user: UserProfile, limit = 15) {
   }
 
   const threeHoursAgoMs = Date.now() - 3 * 60 * 60 * 1000;
-  // AI Incognito orders remain visible while active or within 3h for support, then auto-hide from /orders history!
+  // AI Incognito orders stay trackable only while active in transit; once delivered/cancelled they are hidden from history immediately!
   const visibleRows = rows.filter((o) => {
     if (!o.isIncognito) return true;
     const st = syncedStatuses.get(o.id) ?? o.status;
-    if (st !== "DELIVERED" && st !== "CANCELLED") return true;
-    return o.placedAt.getTime() >= threeHoursAgoMs;
+    return st !== "DELIVERED" && st !== "CANCELLED";
   });
 
   return visibleRows.map((order) => {

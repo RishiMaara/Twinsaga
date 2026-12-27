@@ -739,8 +739,12 @@ export async function reviewSupportTicket(
     meta: { ticketId, decision: input.decision, actualRefund },
   });
 
+  const [ticketView, walletView] = await Promise.all([
+    getSupportTicket(user.id, ticketId),
+    getWalletSummary(user.id),
+  ]);
   return {
-    ticket: await getSupportTicket(user.id, ticketId),
-    wallet: await getWalletSummary(user.id),
+    ticket: ticketView,
+    wallet: walletView,
   };
 }

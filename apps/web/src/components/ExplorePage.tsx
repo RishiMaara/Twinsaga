@@ -102,6 +102,30 @@ const BLOCK_LINES = [
 
 const CUISINES = ["All", "South Indian", "North Indian", "Biryani", "Chinese", "Street Food", "Healthy", "Desserts", "Seafood"];
 
+// Official twiggy_genie_v1 dataset city availability (exact dataset IDs & cuisines preserved untouched!)
+const CUISINE_CITY_COVERAGE: Record<string, string[]> = {
+  "South Indian": ["Bengaluru", "Mumbai", "Hyderabad", "Pune", "Chennai"],
+  "North Indian": ["Bengaluru", "Delhi", "Pune", "Chennai"],
+  Biryani: ["Mumbai", "Hyderabad", "Chennai"],
+  Chinese: ["Bengaluru", "Mumbai", "Delhi", "Pune", "Chennai"],
+  "Street Food": ["Bengaluru", "Mumbai", "Delhi", "Pune"],
+  Healthy: ["Mumbai", "Delhi", "Hyderabad", "Chennai"],
+  Desserts: ["Bengaluru", "Delhi", "Pune"],
+  Seafood: ["Mumbai", "Delhi", "Hyderabad", "Chennai"],
+};
+
+const CUISINE_SEARCH_KEYWORDS = [
+  "south indian",
+  "north indian",
+  "biryani",
+  "chinese",
+  "street food",
+  "healthy",
+  "dessert",
+  "desserts",
+  "seafood",
+];
+
 const CUISINE_THEMES: Record<
   string,
   {
@@ -617,7 +641,9 @@ export const ExplorePage: React.FC<{
       .trim()
       .toLowerCase()
       .replace(/\b(briyani|biriyani|bryani|biriani)\b/g, "biryani")
-      .replace(/\bdesert\b/g, "dessert")
+      .replace(/\b(desert|deserts|desserts)\b/g, "dessert")
+      .replace(/\b(chinesse|chinise|chineese|chines)\b/g, "chinese")
+      .replace(/\b(seefood|sea\s+food)\b/g, "seafood")
       .replace(/\bpanneer\b|\bpanir\b/g, "paneer")
       .replace(/\bidl(?:y|ies|ee)\b/g, "idli")
       .replace(/\bdhosa\b/g, "dosa")
@@ -1635,16 +1661,33 @@ export const ExplorePage: React.FC<{
                   })}
                 <button
                   type="button"
+                  title={
+                    c !== "All" && !(CUISINE_CITY_COVERAGE[c] ?? []).includes(user.city)
+                      ? `${c} isn't served in ${user.city} (available in: ${(CUISINE_CITY_COVERAGE[c] ?? []).join(", ")})`
+                      : undefined
+                  }
                   onClick={() => {
                     setCuisine(c);
                     setCuisineBurst({ id: c, key: Date.now() });
                     playSound("select");
-                    triggerGenieReaction(theme.tagline, theme.mood, undefined, true);
+                    const citiesWithCuisine = CUISINE_CITY_COVERAGE[c];
+                    if (c !== "All" && citiesWithCuisine && !citiesWithCuisine.includes(user.city)) {
+                      triggerGenieReaction(
+                        `${c} isn't in ${user.city} yet — try ${citiesWithCuisine.join(", ")}!`,
+                        "question",
+                        undefined,
+                        true
+                      );
+                    } else {
+                      triggerGenieReaction(theme.tagline, theme.mood, undefined, true);
+                    }
                   }}
                   className={`relative inline-flex items-center gap-1.5 rounded-full border px-3.5 py-1.5 text-xs font-bold transition-all active:scale-95 ${
                     active
                       ? theme.activeClass
-                      : "border-stone-200/80 bg-white text-stone-700 hover:-translate-y-0.5 hover:border-orange-300 hover:bg-orange-50/50"
+                      : c !== "All" && !(CUISINE_CITY_COVERAGE[c] ?? []).includes(user.city)
+                        ? "border-stone-200/70 bg-stone-50 text-stone-400 opacity-75 hover:opacity-100 hover:border-orange-300"
+                        : "border-stone-200/80 bg-white text-stone-700 hover:-translate-y-0.5 hover:border-orange-300 hover:bg-orange-50/50"
                   }`}
                 >
                   <span className={active && theme.iconClass ? theme.iconClass : ""}>{theme.icon}</span>
@@ -1779,14 +1822,38 @@ export const ExplorePage: React.FC<{
           </section>
         )}
 
-        {/* Restaurant Grid (hidden during dish searches so ONLY matching dishes show!) */}
-        {matchingDishes.length === 0 && (loading ? (
+        {/* Restaurant Grid — shown on normal browse, cuisine chip filters, AND cuisine-keyword searches (e.g. "desert", "chinese", "seafood")! */}
+        {(matchingDishes.length === 0 || CUISINE_SEARCH_KEYWORDS.includes(normalizeFoodQuery(query))) && (loading ? (
           <div className="py-12 text-center text-sm text-stone-400">Searching safe kitchens...</div>
-        ) : restaurants.length === 0 ? (
-          <div className="rounded-2xl border border-stone-200 bg-white p-10 text-center text-sm text-stone-500">
-            No open restaurants matched your filters. Try clearing a filter!
-          </div>
-        ) : (
+        ) : restaurants.length === 0 ? (() => {
+          const activeLabel = cuisine !== "All" ? cuisine : "";
+          const normQ = normalizeFoodQuery(query);
+          const inferredCuisine =
+            activeLabel ||
+            (normQ === "dessert" ? "Desserts" : CUISINE_SEARCH_KEYWORDS.find((k) => normQ.includes(k))?.replace(/\b\w/g, (ch) => ch.toUpperCase()) ?? "");
+          const availCities = inferredCuisine ? CUISINE_CITY_COVERAGE[inferredCuisine] ?? [] : [];
+          const missingInCity = Boolean(inferredCuisine && availCities.length > 0 && !availCities.includes(user.city));
+          return (
+            <div className="rounded-2xl border border-stone-200 bg-white p-8 text-center text-sm text-stone-600 space-y-2">
+              <div className="flex justify-center">
+                <GenieMascot mood="question" size={56} />
+              </div>
+              {missingInCity ? (
+                <>
+                  <div className="font-extrabold text-stone-900">
+                    No {inferredCuisine} kitchens in {user.city} yet
+                  </div>
+                  <p className="text-xs text-stone-500">
+                    In the live catalog, <strong>{inferredCuisine}</strong> is served in:{" "}
+                    <strong>{availCities.join(", ")}</strong>. Switch city in your profile or pick another cuisine above!
+                  </p>
+                </>
+              ) : (
+                <div>No open restaurants matched your filters. Try clearing a filter!</div>
+              )}
+            </div>
+          );
+        })() : (
           <div
             key={`rests_${sortBy}_${cuisine}_${under300}_${spicyOnly}_${boltOnly}`}
             className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3"

@@ -166,17 +166,63 @@ export const SupportPage: React.FC<{ orders: OrderSummary[] }> = ({ orders }) =>
       REQUEST_INFO: "Could you share a clearer photo of the bill and packaging?",
       REJECT: "Claim could not be verified against kitchen dispatch records.",
     };
+    const noteText = opsNote.trim() || defaultNoteByDecision[decision];
+    const prevTicket = activeTicket;
+    const prevWallet = wallet;
+    const optimisticStatus =
+      decision === "REJECT"
+        ? "REJECTED"
+        : decision === "REQUEST_INFO"
+          ? "NEEDS_INFO"
+          : decision === "APPROVE_FULL"
+            ? "APPROVED_REFUNDED"
+            : "PARTIAL_REFUNDED";
+    const optimisticRefund =
+      decision === "REJECT" || decision === "REQUEST_INFO"
+        ? 0
+        : decision === "APPROVE_PARTIAL"
+          ? Math.min(amt, activeTicket.remainingRefundableInr)
+          : Math.min(activeTicket.requestedRefundInr || activeTicket.remainingRefundableInr, activeTicket.remainingRefundableInr);
+    const optimisticMsg =
+      decision === "REJECT"
+        ? `Claim closed without refund after verification: ${noteText}`
+        : decision === "REQUEST_INFO"
+          ? `More information requested before refund decision: ${noteText}`
+          : `Approved after review: ₹${formatInr(optimisticRefund)} credited to Twiggy Wallet. Note: ${noteText}`;
+
+    // Instant 0ms optimistic update so Reject / Request Info / Approve feel immediate on Vercel!
+    patchTicket({
+      ...activeTicket,
+      status: optimisticStatus,
+      refundInr: optimisticRefund,
+      alreadyRefundedInr: Math.round((activeTicket.alreadyRefundedInr + optimisticRefund) * 100) / 100,
+      remainingRefundableInr: Math.max(0, Math.round((activeTicket.remainingRefundableInr - optimisticRefund) * 100) / 100),
+      resolution: optimisticMsg,
+      messages: [
+        ...activeTicket.messages,
+        {
+          id: `opt_${Date.now()}`,
+          senderRole: "SUPPORT_AGENT",
+          senderName: "Twiggy Ops Specialist",
+          body: optimisticMsg,
+          photos: [],
+          createdAt: new Date().toISOString(),
+        },
+      ],
+    });
+    if (optimisticRefund > 0 && wallet) {
+      setWallet({ ...wallet, balanceInr: Math.round((wallet.balanceInr + optimisticRefund) * 100) / 100 });
+    }
+    setOpsNote("");
+    setPartialAmt("");
     setBusy(true);
     try {
-      const res = await api.reviewTicket(activeTicket.id, {
+      const res = await api.reviewTicket(prevTicket.id, {
         decision,
         partialAmountInr: decision === "APPROVE_PARTIAL" ? amt : undefined,
-        note: opsNote.trim() || defaultNoteByDecision[decision],
+        note: noteText,
       });
-      // Patch ONLY this ticket directly — zero 4 MB re-download!
       if (res.ticket) patchTicket(res.ticket as unknown as Ticket);
-      setOpsNote("");
-      setPartialAmt("");
       if (res.wallet) {
         setWallet((prev) => (prev ? { ...prev, balanceInr: res.wallet.balanceInr } : prev));
         if (decision === "APPROVE_FULL" || decision === "APPROVE_PARTIAL") {
@@ -186,8 +232,11 @@ export const SupportPage: React.FC<{ orders: OrderSummary[] }> = ({ orders }) =>
           });
         }
       }
-      flash(`Ops decision applied: ${decision} (Wallet: ₹${res.wallet.balanceInr})`);
+      flash(`Ops decision applied: ${decision} (Wallet: ₹${formatInr(res.wallet.balanceInr)})`);
     } catch (e) {
+      // Roll back cleanly on error
+      patchTicket(prevTicket);
+      setWallet(prevWallet);
       const msg = e instanceof Error ? e.message : "Decision failed.";
       setPanelError(msg);
       flash(msg);

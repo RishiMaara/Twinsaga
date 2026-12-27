@@ -13,7 +13,7 @@ import {
 } from "@twiggy/shared";
 import { getDb, schema } from "../db/index.js";
 import { requireAuth, type AuthedRequest } from "../services/auth.js";
-import { addToCart, clearCart, previewOrder } from "../services/commerce.js";
+import { addToCart, clearCart, previewOrder, viewCart } from "../services/commerce.js";
 
 const router = Router();
 
@@ -1192,15 +1192,46 @@ router.post("/:code/item-summary", async (req, res, next) => {
   }
 });
 
-// Host imports combined group items into their cart & creates a preview_order confirmation_id
+// Host imports combined group items into their cart, imports Group Chat + member breakdown into a main-page conversation,
+// and creates a ready-to-confirm preview_order confirmation_id!
 router.post("/:code/preview", requireAuth, async (req: AuthedRequest, res, next) => {
   try {
+    const body = z
+      .object({
+        clearExisting: z.boolean().optional(),
+      })
+      .optional()
+      .parse(req.body);
+
+    const db = getDb();
     const room = await loadGroupRoom(String(req.params.code));
     if (room.hostUserId !== req.user!.id) {
       throw new TwiggyError(ErrorCodes.FORBIDDEN, "Only the group host can checkout this room.", 403);
     }
     if (room.items.length === 0) {
       throw new TwiggyError(ErrorCodes.CART_EMPTY, "No items in group order yet.", 400);
+    }
+
+    // Check for existing personal cart from a DIFFERENT restaurant before touching it!
+    const existingCart = await viewCart(req.user!);
+    if (
+      !existingCart.isEmpty &&
+      existingCart.restaurant &&
+      existingCart.restaurant.id !== room.restaurant.id &&
+      !body?.clearExisting
+    ) {
+      throw new TwiggyError(
+        ErrorCodes.CART_RESTAURANT_CONFLICT,
+        `Your bag already has items from ${existingCart.restaurant.name}. Clear it, schedule it for later, or cancel.`,
+        409,
+        {
+          existingRestaurantId: existingCart.restaurant.id,
+          existingRestaurantName: existingCart.restaurant.name,
+          existingTotalInr: existingCart.totalInr,
+          existingItemCount: existingCart.items.reduce((s, i) => s + i.quantity, 0),
+          newRestaurantName: room.restaurant.name,
+        }
+      );
     }
 
     await clearCart(req.user!);
@@ -1242,8 +1273,84 @@ router.post("/:code/preview", requireAuth, async (req: AuthedRequest, res, next)
     for (const [dishId, qty] of safeByDish.entries()) {
       await addToCart(req.user!, { dishId, quantity: Math.min(qty, 20), replaceCart: true });
     }
-    const preview = await previewOrder(req.user!);
-    res.json({ groupCode: room.code, hostSafetyWarnings, preview });
+    const [preview, chatRows] = await Promise.all([
+      previewOrder(req.user!),
+      db
+        .select()
+        .from(schema.groupChatMessages)
+        .where(eq(schema.groupChatMessages.groupOrderId, room.id))
+        .orderBy(asc(schema.groupChatMessages.createdAt))
+        .limit(40),
+    ]);
+
+    // Build imported Group Order breakdown + Group Chat history directly in a main-page Genie conversation!
+    const byPerson = new Map<string, { name: string; diet: string; items: string[] }>();
+    for (const it of room.items) {
+      const k = it.participantName.trim().toLowerCase();
+      const cur = byPerson.get(k) ?? { name: it.participantName.trim(), diet: it.participantDiet, items: [] };
+      const skipped = hostSafetyWarnings.some(
+        (w) => w.participantName === it.participantName && w.dishName === it.dishName
+      );
+      cur.items.push(
+        `${it.dishName} ×${it.quantity} (₹${fmtInr(it.lineTotalInr)})${skipped ? " — ⚠️ skipped for host safety" : ""}`
+      );
+      byPerson.set(k, cur);
+    }
+
+    const memberLines = [...byPerson.values()].map(
+      (p) => `- **${p.name}** (${p.diet}): ${p.items.join(", ")}`
+    );
+    const transcriptLines = chatRows
+      .filter((m) => m.senderRole !== "GENIE_AVATAR")
+      .slice(-20)
+      .map((m) => `- **${m.senderName}:** ${m.body.replace(/\n+/g, " ")}`);
+
+    const summaryParts = [
+      `### Imported Group Order: **${room.title}** (\`${room.code}\`)`,
+      `Restaurant: **${room.restaurant.name}** (${room.restaurant.area}, ${room.restaurant.city})`,
+      "",
+      "**Who added what:**",
+      ...memberLines,
+    ];
+    if (hostSafetyWarnings.length > 0) {
+      summaryParts.push(
+        "",
+        `**Host safety guard skipped ${hostSafetyWarnings.length} item(s):**`,
+        ...hostSafetyWarnings.map((w) => `- ${w.reason}`)
+      );
+    }
+    if (transcriptLines.length > 0) {
+      summaryParts.push("", "**Group Chat History:**", ...transcriptLines);
+    }
+    summaryParts.push(
+      "",
+      `Ready to confirm **₹${fmtInr(preview.totalInr)}** (incl. delivery & GST). Review the preview card below and tap **Confirm & Order** whenever you're ready!`
+    );
+
+    const convId = `conv_${crypto.randomBytes(8).toString("hex")}`;
+    const msgId = `msg_${crypto.randomBytes(8).toString("hex")}`;
+    const now = new Date();
+    await db.insert(schema.conversations).values({
+      id: convId,
+      userId: req.user!.id,
+      title: `Group: ${room.title}`.slice(0, 60),
+      pendingConfirmationId: preview.confirmationId,
+      pendingRequiresHighValue: Boolean(preview.requiresHighValueConfirm),
+      pendingTotalInr: preview.totalInr,
+      createdAt: now,
+      updatedAt: now,
+    });
+    await db.insert(schema.messages).values({
+      id: msgId,
+      conversationId: convId,
+      role: "assistant",
+      content: summaryParts.join("\n"),
+      toolTraces: [],
+      cards: [{ type: "order_preview", ...preview }],
+      createdAt: now,
+    });
+
+    res.json({ groupCode: room.code, conversationId: convId, hostSafetyWarnings, preview });
   } catch (err) {
     next(err);
   }

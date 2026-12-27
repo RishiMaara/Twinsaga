@@ -21,7 +21,15 @@ async function apiFetch<T>(path: string, init: RequestInit = {}): Promise<T> {
   const res = await fetch(path, { ...init, headers });
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
-    throw new Error(data.message ?? data.error ?? `Request failed (${res.status})`);
+    const err = new Error(data.message ?? data.error ?? `Request failed (${res.status})`) as Error & {
+      code?: string;
+      status?: number;
+      details?: Record<string, unknown> | null;
+    };
+    err.code = data.code ?? data.error;
+    err.status = res.status;
+    err.details = data.details ?? null;
+    throw err;
   }
   return data as T;
 }
@@ -551,11 +559,16 @@ export const api = {
       method: "POST",
       body: JSON.stringify(payload),
     }),
-  previewGroupOrder: (code: string) =>
-    apiFetch<{ groupCode: string; preview: Record<string, unknown> }>(
-      `/api/group-orders/${encodeURIComponent(code)}/preview`,
-      { method: "POST" }
-    ),
+  previewGroupOrder: (code: string, opts?: { clearExisting?: boolean }) =>
+    apiFetch<{
+      groupCode: string;
+      conversationId?: string;
+      hostSafetyWarnings?: Array<{ participantName: string; dishName: string; reason: string }>;
+      preview: Record<string, unknown>;
+    }>(`/api/group-orders/${encodeURIComponent(code)}/preview`, {
+      method: "POST",
+      body: JSON.stringify({ clearExisting: Boolean(opts?.clearExisting) }),
+    }),
   getDineoutBookings: () =>
     apiFetch<{
       bookings: Array<{

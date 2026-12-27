@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import { ArrowLeft, Check, Copy, Eye, EyeOff, MessageSquare, Minus, Plus, Send, ShieldCheck, ShoppingBag, Sparkles, Trash2, Users, X } from "lucide-react";
+import { createPortal } from "react-dom";
+import { ArrowLeft, CalendarClock, Check, Copy, Eye, EyeOff, MessageSquare, Minus, Plus, Send, ShieldCheck, ShoppingBag, Sparkles, Trash2, Users, X } from "lucide-react";
 import { api } from "../api";
 import { FoodImage, getDishImageUrl, getDishVariantInfo, getRestaurantImageUrl } from "../lib/foodImages";
 import { CharacterAvatar, GROUP_AVATARS, resolveAvatar, type GroupAvatarOption } from "../lib/avatars";
@@ -130,7 +131,7 @@ export const GroupOrderView: React.FC<{
   isAuthed: boolean;
   defaultUserName?: string;
   onExit: () => void;
-  onPreviewReady?: () => void;
+  onPreviewReady?: (conversationId?: string) => void;
 }> = ({ code, isAuthed, defaultUserName, onExit, onPreviewReady }) => {
   const [room, setRoom] = useState<GroupRoom | null>(null);
   const [dishes, setDishes] = useState<
@@ -178,6 +179,30 @@ export const GroupOrderView: React.FC<{
   const [addedBurstMap, setAddedBurstMap] = useState<Record<string, number>>({});
   const [bagDrawerOpen, setBagDrawerOpen] = useState(false);
   const [hideBlockedDishes, setHideBlockedDishes] = useState(false);
+  const [importConflict, setImportConflict] = useState<{
+    existingRestaurantName: string;
+    existingTotalInr: number;
+    existingItemCount: number;
+    newRestaurantName: string;
+  } | null>(null);
+  const [importBusy, setImportBusy] = useState(false);
+  const [showSchedulePicker, setShowSchedulePicker] = useState(false);
+  const [scheduleAt, setScheduleAt] = useState(() => {
+    const dt = new Date(Date.now() + 60 * 60 * 1000);
+    const pad = (n: number) => String(n).padStart(2, "0");
+    return `${dt.getFullYear()}-${pad(dt.getMonth() + 1)}-${pad(dt.getDate())}T${pad(dt.getHours())}:${pad(dt.getMinutes())}`;
+  });
+  useEffect(() => {
+    if (!importConflict) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        setImportConflict(null);
+        setShowSchedulePicker(false);
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [importConflict]);
   useEffect(() => {
     if (!bagDrawerOpen) return;
     const onKey = (e: KeyboardEvent) => {
@@ -587,27 +612,17 @@ export const GroupOrderView: React.FC<{
 
   const handleAdd = async (dishId: string) => {
     setError(null);
-    if (!name.trim()) {
+    const cleanName = name.trim();
+    if (!cleanName) {
       setError("Enter your name before adding a dish.");
       return;
     }
-    setBusyItemId(dishId);
-    try {
-      const updated = (await api.addGroupItem(code, {
-        participantName: name.trim(),
-        participantDiet: diet,
-        participantAllergens: allergens
-          .split(",")
-          .map((s) => s.trim())
-          .filter(Boolean),
-        avatarId: selectedAvatarId,
-        dishId,
-        quantity: 1,
-      })) as unknown as GroupRoom;
-      setRoom(updated);
-      const addedDish = dishes.find((x) => x.id === dishId);
-      const dName = addedDish?.name ?? "dish";
-      // Animated (+) -> checkmark + floating +1 burst with ZERO sound!
+    const addedDish = dishes.find((x) => x.id === dishId);
+    const dName = addedDish?.name ?? "dish";
+    const prevRoom = room;
+
+    // Show +1 burst and update Shared Bag OPTIMISTICALLY in 0ms for zero lag on Vercel!
+    if (addedDish && addedDish.safeForParticipant && prevRoom) {
       const burstKey = Date.now();
       setAddedBurstMap((prev) => ({ ...prev, [dishId]: burstKey }));
       window.setTimeout(() => {
@@ -618,6 +633,65 @@ export const GroupOrderView: React.FC<{
           return next;
         });
       }, 750);
+
+      const targetKey = cleanName.toLowerCase();
+      const existingIdx = prevRoom.items.findIndex(
+        (i) => i.participantName.trim().toLowerCase() === targetKey && i.dishName === addedDish.name
+      );
+      const nextItems =
+        existingIdx >= 0
+          ? prevRoom.items.map((i, idx) =>
+              idx === existingIdx
+                ? {
+                    ...i,
+                    quantity: Math.min(10, i.quantity + 1),
+                    avatarId: selectedAvatarId,
+                    participantDiet: diet,
+                    lineTotalInr: Math.round(i.unitPriceInr * Math.min(10, i.quantity + 1) * 100) / 100,
+                  }
+                : i
+            )
+          : [
+              ...prevRoom.items,
+              {
+                id: `opt_${Date.now()}_${dishId}`,
+                participantName: cleanName,
+                participantDiet: diet,
+                participantAllergens: allergens.split(",").map((s) => s.trim()).filter(Boolean),
+                avatarId: selectedAvatarId,
+                dishName: addedDish.name,
+                unitPriceInr: addedDish.priceInr,
+                quantity: 1,
+                lineTotalInr: addedDish.priceInr,
+              },
+            ];
+      const sub = Math.round(nextItems.reduce((s, i) => s + i.lineTotalInr, 0) * 100) / 100;
+      const taxes = Math.round(sub * 0.05 * 100) / 100;
+      const del = prevRoom.deliveryFee || 29;
+      setRoom({
+        ...prevRoom,
+        items: nextItems,
+        subtotal: sub,
+        deliveryFee: del,
+        taxes,
+        total: Math.round((sub + del + 5 + taxes) * 100) / 100,
+      });
+    }
+
+    setBusyItemId(dishId);
+    try {
+      const updated = (await api.addGroupItem(code, {
+        participantName: cleanName,
+        participantDiet: diet,
+        participantAllergens: allergens
+          .split(",")
+          .map((s) => s.trim())
+          .filter(Boolean),
+        avatarId: selectedAvatarId,
+        dishId,
+        quantity: 1,
+      })) as unknown as GroupRoom;
+      setRoom(updated);
       // Queue batched Genie summary message posted once user finishes adding (2.5s idle)
       pendingAddsRef.current.set(dName, (pendingAddsRef.current.get(dName) ?? 0) + 1);
       if (addSummaryTimerRef.current) clearTimeout(addSummaryTimerRef.current);
@@ -626,6 +700,13 @@ export const GroupOrderView: React.FC<{
       }, 2500);
       triggerGenieReaction(`+1 ${dName} added to shared bag!`, "delicious", undefined, true);
     } catch (e) {
+      // Roll back optimistic insert immediately if safety guardrail rejected!
+      if (prevRoom) setRoom(prevRoom);
+      setAddedBurstMap((prev) => {
+        const next = { ...prev };
+        delete next[dishId];
+        return next;
+      });
       setError(e instanceof Error ? e.message : "Dish blocked by safety rules");
     } finally {
       setBusyItemId(null);
@@ -672,7 +753,24 @@ export const GroupOrderView: React.FC<{
 
   const handleRemove = async (itemId: string, dishName: string) => {
     setError(null);
+    const prevRoom = room;
     const removedItem = room?.items.find((i) => i.id === itemId);
+    // Instant 0ms optimistic removal from Shared Bag!
+    if (prevRoom) {
+      const nextItems = prevRoom.items.filter((i) => i.id !== itemId);
+      const sub = Math.round(nextItems.reduce((s, i) => s + i.lineTotalInr, 0) * 100) / 100;
+      const del = nextItems.length === 0 ? 0 : prevRoom.deliveryFee;
+      const taxes = nextItems.length === 0 ? 0 : Math.round(sub * 0.05 * 100) / 100;
+      const plat = nextItems.length === 0 ? 0 : 5;
+      setRoom({
+        ...prevRoom,
+        items: nextItems,
+        subtotal: sub,
+        deliveryFee: del,
+        taxes,
+        total: Math.round((sub + del + plat + taxes) * 100) / 100,
+      });
+    }
     setBusyItemId(itemId);
     try {
       const updated = (await api.removeGroupItem(code, itemId)) as unknown as GroupRoom;
@@ -709,6 +807,7 @@ export const GroupOrderView: React.FC<{
         );
       }
     } catch (e) {
+      if (prevRoom) setRoom(prevRoom);
       setError(e instanceof Error ? e.message : "Could not remove item");
     } finally {
       setBusyItemId(null);
@@ -722,25 +821,60 @@ export const GroupOrderView: React.FC<{
     setTimeout(() => setCopied(false), 1800);
   };
 
-  const handleHostPreview = async () => {
+  const handleHostPreview = async (clearExisting = false) => {
     setError(null);
+    setImportBusy(true);
     try {
-      const res = (await api.previewGroupOrder(code)) as {
-        hostSafetyWarnings?: Array<{ participantName: string; dishName: string; reason: string }>;
-      };
+      const res = await api.previewGroupOrder(code, { clearExisting });
       const warnings = res?.hostSafetyWarnings ?? [];
+      setImportConflict(null);
+      setShowSchedulePicker(false);
       if (warnings.length > 0) {
         triggerGenieReaction(
-          `Imported safe items! Skipped ${warnings.length} item(s) (${warnings.map((w) => w.dishName).join(", ")}) that conflict with your safety profile.`,
+          `Imported group chat & safe items! Skipped ${warnings.length} item(s) (${warnings.map((w) => w.dishName).join(", ")}) for your safety.`,
           "shield"
         );
       } else {
-        triggerGenieReaction("Group bag loaded safely! Ready to review & checkout.", "celebrate");
+        triggerGenieReaction("Group chat & shared bag imported! Ready to review & confirm.", "celebrate");
       }
-      onPreviewReady?.();
+      onPreviewReady?.(res.conversationId);
       onExit();
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Could not load group cart");
+      const err = e as Error & { code?: string; details?: Record<string, unknown> | null };
+      if (err.code === "CART_RESTAURANT_CONFLICT" && err.details) {
+        setImportConflict({
+          existingRestaurantName: String(err.details.existingRestaurantName ?? "another restaurant"),
+          existingTotalInr: Number(err.details.existingTotalInr ?? 0),
+          existingItemCount: Number(err.details.existingItemCount ?? 1),
+          newRestaurantName: String(err.details.newRestaurantName ?? room?.restaurant.name ?? "this group"),
+        });
+        return;
+      }
+      setError(err instanceof Error ? err.message : "Could not load group cart");
+    } finally {
+      setImportBusy(false);
+    }
+  };
+
+  const handleScheduleExistingAndImport = async () => {
+    setError(null);
+    const parsed = new Date(scheduleAt);
+    if (Number.isNaN(parsed.getTime()) || parsed.getTime() <= Date.now()) {
+      setError("Pick a future date & time to schedule your existing bag.");
+      return;
+    }
+    setImportBusy(true);
+    try {
+      await api.scheduleOrder({
+        scheduledFor: parsed.toISOString(),
+        note: `Saved before importing group order ${code}`,
+        clearCart: true,
+      });
+      triggerGenieReaction("Scheduled your existing bag! Importing group order now...", "cooking");
+      await handleHostPreview(true);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Could not schedule existing bag");
+      setImportBusy(false);
     }
   };
 
@@ -817,10 +951,11 @@ export const GroupOrderView: React.FC<{
                     </button>
                     {isAuthed && room.items.length > 0 && (
                       <button
-                        onClick={handleHostPreview}
-                        className="rounded-xl bg-orange-600 px-4 py-2 text-xs font-bold text-white shadow-md hover:bg-orange-700"
+                        disabled={importBusy}
+                        onClick={() => void handleHostPreview(false)}
+                        className="rounded-xl bg-orange-600 px-4 py-2 text-xs font-bold text-white shadow-md hover:bg-orange-700 disabled:opacity-60"
                       >
-                        Import to Host Cart
+                        {importBusy ? "Importing..." : "Import to Host Cart"}
                       </button>
                     )}
                   </div>
@@ -1500,6 +1635,106 @@ export const GroupOrderView: React.FC<{
           </div>
         </div>
       )}
+      {/* Existing Cart Conflict Modal — Clear & Import, Schedule Existing for Later, or Cancel */}
+      {importConflict &&
+        createPortal(
+          <div
+            className="fixed inset-0 z-[110] flex items-center justify-center bg-black/55 p-4 backdrop-blur-xs"
+            onClick={() => {
+              setImportConflict(null);
+              setShowSchedulePicker(false);
+            }}
+          >
+            <div
+              className="w-full max-w-md space-y-4 rounded-3xl border border-stone-200 bg-white p-6 shadow-2xl"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="flex items-start justify-between gap-3">
+                <div className="flex items-center gap-3">
+                  <GenieMascot mood="question" size={50} />
+                  <div>
+                    <h3 className="text-base font-extrabold text-stone-900">
+                      Bag has items from another kitchen
+                    </h3>
+                    <p className="text-xs text-stone-500">
+                      You can&apos;t order from two restaurants in one cart.
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setImportConflict(null);
+                    setShowSchedulePicker(false);
+                  }}
+                  className="rounded-lg p-1 text-stone-400 hover:bg-stone-100 hover:text-stone-700"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+
+              <div className="rounded-2xl border border-amber-200 bg-amber-50 p-3.5 text-xs text-stone-700">
+                Current bag: <strong>{importConflict.existingRestaurantName}</strong> ({importConflict.existingItemCount} item{importConflict.existingItemCount === 1 ? "" : "s"} • <strong>₹{formatInr(importConflict.existingTotalInr)}</strong>)
+                <br />
+                Group order: <strong>{importConflict.newRestaurantName}</strong>
+              </div>
+
+              {showSchedulePicker && (
+                <div className="space-y-2 rounded-2xl border border-orange-200 bg-orange-50/70 p-3">
+                  <label className="block text-[11px] font-bold text-stone-700">
+                    Schedule your {importConflict.existingRestaurantName} bag for:
+                  </label>
+                  <input
+                    type="datetime-local"
+                    value={scheduleAt}
+                    onChange={(e) => setScheduleAt(e.target.value)}
+                    className="h-10 w-full rounded-xl border border-stone-200 bg-white px-3 text-xs font-semibold outline-none focus:border-orange-500"
+                  />
+                  <button
+                    type="button"
+                    disabled={importBusy}
+                    onClick={() => void handleScheduleExistingAndImport()}
+                    className="w-full rounded-xl bg-indigo-600 px-4 py-2 text-xs font-extrabold text-white transition hover:bg-indigo-700 disabled:opacity-50"
+                  >
+                    {importBusy ? "Scheduling & importing..." : "Confirm Schedule & Import Group"}
+                  </button>
+                </div>
+              )}
+
+              <div className="flex flex-col gap-2">
+                <button
+                  type="button"
+                  disabled={importBusy}
+                  onClick={() => void handleHostPreview(true)}
+                  className="w-full rounded-xl bg-orange-600 px-4 py-2.5 text-xs font-extrabold text-white shadow-sm transition hover:bg-orange-700 disabled:opacity-50"
+                >
+                  {importBusy ? "Clearing & importing..." : "Clear Existing Bag & Import Group"}
+                </button>
+                <button
+                  type="button"
+                  disabled={importBusy}
+                  onClick={() => setShowSchedulePicker((v) => !v)}
+                  className="inline-flex w-full items-center justify-center gap-1.5 rounded-xl border border-indigo-200 bg-indigo-50 px-4 py-2.5 text-xs font-bold text-indigo-800 transition hover:bg-indigo-100 disabled:opacity-50"
+                >
+                  <CalendarClock className="h-4 w-4" />
+                  Schedule Existing Cart for Later
+                </button>
+                <button
+                  type="button"
+                  disabled={importBusy}
+                  onClick={() => {
+                    setImportConflict(null);
+                    setShowSchedulePicker(false);
+                  }}
+                  className="w-full rounded-xl border border-stone-200 bg-stone-50 px-4 py-2 text-xs font-bold text-stone-700 transition hover:bg-stone-100"
+                >
+                  Cancel
+                </button>
+              </div>
+            </div>
+          </div>,
+          document.body
+        )}
     </div>
   );
 };

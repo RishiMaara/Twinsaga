@@ -1163,8 +1163,15 @@ export default function App() {
             setGroupRouteCode(null);
             if (user) void refreshData(user);
           }}
-          onPreviewReady={() => {
-            if (user) void sendMessage("view my cart");
+          onPreviewReady={(conversationId) => {
+            if (!user) return;
+            void refreshData(user);
+            if (conversationId) {
+              navigate("chat");
+              void loadConversation(conversationId);
+            } else {
+              void sendMessage("view my cart");
+            }
           }}
         />
         <GenieReactionToast />

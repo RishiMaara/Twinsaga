@@ -10,6 +10,8 @@ A running, honest engineering diary of real bugs caught during live testing, roo
 
 | # | Date | Area | Issue | Status |
 |---|------|------|-------|--------|
+| 67 | 2026-12-27 | Web Bundle Code-Splitting / Demo Account Reset | Single `501.8 kB` JS bundle triggered Vite chunk-size warning; live `demo@twiggy.app` drifted during manual testing | Verified green (local) |
+| 66 | 2026-12-27 | Support Ops Speed / Dessert & Cuisine Filters / Zero-Lag Group / Incognito Hide / Group Import Conflict + Chat Transcript | Support reject/approve waited on round-trips; `desert`/`chinesse` typos & cuisine searches hid restaurant cards or showed blank state in cities lacking that cuisine; Group `+`/`Remove` lagged; delivered Incognito orders lingered 3h; `Import to Host Cart` silently wiped existing cart without importing member breakdown & chat history | Verified green (local) |
 | 65 | 2026-12-27 | Vercel Button Speed & Asset Caching | Bag & Group Bag `+/-` waited on remote Neon round-trips; `groupOrders.ts` looped N sequential `UPDATE`s; `addToCart` wrote redundant `UPDATE carts`; hashed `/assets/*` lacked `immutable` cache headers | Verified live (`d788343`) |
 | 64 | 2026-12-27 | Group Order Live Profile Sync / Full Descriptions / Group Chat Rules | Avatar, diet & allergen changes waited until next dish click to update bag items & pills; dish descriptions clipped with `line-clamp-1` at `10px`; Group Chat AI pushed `"Preview & Checkout"` instead of asking `"May I add it to the shared bag?"` & suggested ₹395 for under ₹300 | Verified green (local) |
 | 63 | 2026-12-27 | Dark-Mode Indicator Dots / `★ SPECIAL` Badge / Group Chat Dark BG / Blocked Grouping + Hide | `[class*=" bg-orange-50"]` accidentally matched `-500` turning orange nav dots, emerald `MCP Live` dot, and amber `★ SPECIAL` badge dark/muddy; Group Chat header & body stayed pale grey in dark mode; blocked dishes mixed inline with no hide switch | Verified green (local) |
@@ -80,6 +82,27 @@ A running, honest engineering diary of real bugs caught during live testing, roo
 ---
 
 ## Detailed Entries
+
+### #67 — Vite Manual Chunk Code-Splitting & Live Demo Reset
+- **Requested:** 2026-12-27 (19:01 IST)
+- **Fixes Applied:**
+  1. **Bundle Code-Splitting (`apps/web/vite.config.ts`):** Split `vendor-react`, `vendor-icons`, and per-page chunks (`page-explore`, `page-group`, `page-architecture`, `page-support`, `page-orders`, `page-profile`) so every chunk stays well below `500 kB` with zero Vite warnings and independent immutable caching across deploys.
+  2. **Live Demo Reset:** Reset `demo@twiggy.app` on Vercel Postgres to `Rishikesh | Bengaluru | veg | peanut | ₹500 | cartEmpty=True` (matching `README.md`).
+- **Status:** Verified green locally (0 Vite warnings, max chunk `142.95 kB`, core `index-DfYlC3V9.js` `87.33 kB` / `25.73 kB` gzip; live `demo@twiggy.app` reset verified). Not yet pushed to `origin/main`.
+
+---
+
+### #66 — Instant Support Ops, Explore Cuisine/Dessert Fixes, Zero-Lag Group Order, Immediate Incognito Hide & Group Import Conflict + Chat Import
+- **Found:** 2026-12-27 (18:51 IST)
+- **Fixes Applied:**
+  1. **Instant Support Ops Decisions (`SupportPage.tsx`, `support.ts`):** Added 0ms optimistic updates on `REJECT` / `REQUEST_INFO` / `APPROVE_FULL` / `APPROVE_PARTIAL` (status badge, closed lock, specialist bubble, wallet balance, rollback on error) and parallelized `getSupportTicket` + `getWalletSummary` via `Promise.all`.
+  2. **Explore Dessert & All 8 Cuisine Filters (`ExplorePage.tsx`):** Matrix-verified all 6 cities × 8 cuisines; added `CUISINE_CITY_COVERAGE` hints on empty cards and unavailable chips (official dataset has 0 Desserts in Mumbai/Hyderabad/Chennai, 0 Biryani in Bengaluru/Delhi/Pune, etc.); fixed `chinesse`/`seefood`/`desert` typos; kept restaurant cards visible below `Matching Dishes` on cuisine-keyword searches.
+  3. **0ms Optimistic Group Order Actions (`GroupOrderView.tsx`):** Optimistic `+ Add` (bag row + burst + totals, rollback on guardrail error) and `Remove` (instant removal + totals, rollback on error).
+  4. **Immediate Incognito History Hide (`commerce.ts`):** Delivered/cancelled `isIncognito` orders are hidden from `/orders` history immediately (only remain visible while actively in transit).
+  5. **Group Import Conflict Modal + Chat Transcript Import (`groupOrders.ts`, `api.ts`, `GroupOrderView.tsx`, `App.tsx`):** `POST /:code/preview` returns `409 CART_RESTAURANT_CONFLICT` when host bag holds items from a different restaurant; UI shows 3-choice portal modal (**Clear Existing Bag & Import Group**, **Schedule Existing Cart for Later**, **Cancel**). On import, backend creates a new main-page conversation containing per-person breakdown, host-safety skipped warnings, imported Group Chat history, and a live `order_preview` card — host jumps straight into it on `/`.
+- **Status:** Verified green locally (`typecheck` 4/4, `vitest` 120/120, `eval:security` 15/15, `test:chaos` 8/8, `test:ux` 14/14; `order_preview` card spread fix applied). Not yet pushed to `origin/main`.
+
+---
 
 ### #65 — Vercel Button Speed, Optimistic Bag Controls, Batched SQL & Immutable Asset Caching
 - **Requested:** 2026-12-27 (18:10 IST)
