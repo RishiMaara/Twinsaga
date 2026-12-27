@@ -30,10 +30,26 @@ interface OfficialIntent {
 }
 
 async function apiJson<T>(url: string, init: RequestInit = {}): Promise<T> {
-  const res = await fetch(`${BASE_URL}${url}`, init);
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(`${url} failed (${res.status}): ${JSON.stringify(data)}`);
-  return data as T;
+  let lastErr: unknown;
+  for (let attempt = 1; attempt <= 3; attempt++) {
+    let res: Response;
+    try {
+      res = await fetch(`${BASE_URL}${url}`, init);
+    } catch (err) {
+      // Retry ONLY on transient network transport drops (ECONNRESET / fetch failed), never HTTP/eval errors!
+      lastErr = err;
+      const msg = err instanceof Error ? err.message : String(err);
+      if (attempt < 3 && /fetch failed|ECONNRESET|ETIMEDOUT|socket/i.test(msg)) {
+        await new Promise((r) => setTimeout(r, 400 * attempt));
+        continue;
+      }
+      throw err;
+    }
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(`${url} failed (${res.status}): ${JSON.stringify(data)}`);
+    return data as T;
+  }
+  throw lastErr;
 }
 
 async function runSingle(intent: OfficialIntent) {
