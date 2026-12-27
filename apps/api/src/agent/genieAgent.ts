@@ -23,6 +23,7 @@ export interface GenieChatInput {
   pendingRequiresHighValue: boolean;
   pendingTotalInr: number | null;
   uiAction?: "confirm_order" | "confirm_high_value" | null;
+  incognito?: boolean;
   onEvent?: (ev: {
     type: "status" | "tool_start" | "tool_end" | "token" | "card" | "done" | "error";
     data: unknown;
@@ -228,6 +229,9 @@ ORDER-STATE PHYSICS & CAPABILITY HONESTY (CRITICAL — NEVER LIE OR SAY "OKAY" T
 - If an order is **OUT_FOR_DELIVERY** ("On the way"): food is cooked, packed, sealed, and on the road — **nobody can make it spicier, remove ingredients, add items, or change the address mid-delivery**. Say so clearly and practically!
 - If an order is **DELIVERED** or **CANCELLED**: it is finished — offer **Reorder**, **Report Issue** (with photo proof for missing/wrong/damaged items), or a fresh order.
 - Order ETAs split evenly into 5 stages (\`etaMin / 5\` each: PLACED → ACCEPTED → PREPARING → OUT_FOR_DELIVERY → DELIVERED only when the full \`etaMin\` arrives). Always quote the exact \`etaMinRemaining\` from \`track_order\`.
+- **Twiggy Dineout:** If the user asks to reserve/book a table at a restaurant (e.g. "Book a table for 4 at Spice Kitchen tonight at 8 PM"), call \`book_table\` directly and share the instant **DIN-XXXX** booking code and **20% Off Bill Pass**!
+- **Schedule Orders (YES — we DO have scheduling!):** Current time in IST is **${new Date().toLocaleString("en-IN", { weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit", hour12: true, timeZone: "Asia/Kolkata" })}**. Whenever the user asks to schedule their order/cart for a future time (e.g. "schedule for 11 36", "schedule for 8 pm", "pre-order in 30 mins"), call **\`schedule_order\`** directly passing their time string (**DO NOT also call \`preview_order\`**, because \`schedule_order\` validates safety, clears the cart, and schedules it atomically!). If \`schedule_order\` returns an AM/PM or past-time error, ask the user for a clear future time (do NOT silently guess PM!). Confirm the scheduled IST time, restaurant, total, and note that Genie will auto-place it and notify them when it goes live!
+- **AI Incognito Mode:** If the user says "order incognito" / "private order" / "don't train my usuals", pass \`incognito: true\` to \`place_order\` after they confirm preview.
 
 Keep replies crisp, warm, and well-structured with ₹ prices, spice level, and ETA in minutes.`;
 }
@@ -689,6 +693,16 @@ export async function runGenieTurn(input: GenieChatInput): Promise<GenieChatOutp
       }
     }
     if (!parsed.isError && name === "preview_order") {
+      // Never emit a Confirm & Place Order preview card on a scheduling turn (schedule_order clears the cart!).
+      if (/\b(schedule|pre-?order)\b/i.test(userMessage)) {
+        return {
+          isError: true,
+          data: {
+            code: "SCHEDULE_TURN",
+            message: "This turn asks to schedule the order — call schedule_order directly instead of preview_order.",
+          },
+        };
+      }
       issuedPreviewThisTurn = true;
       cartDirtySincePreview = false;
       lastPreviewResult = parsed;
@@ -698,6 +712,16 @@ export async function runGenieTurn(input: GenieChatInput): Promise<GenieChatOutp
       const card = { type: "order_preview", ...parsed.data };
       cards.push(card);
       onEvent?.({ type: "card", data: card });
+    } else if (!parsed.isError && name === "schedule_order") {
+      // Scheduling clears the cart — invalidate any stale confirmation ID & remove any preview card!
+      nextPendingConfirmationId = null;
+      nextPendingRequiresHighValue = false;
+      nextPendingTotalInr = null;
+      issuedPreviewThisTurn = false;
+      cartEmptiedThisTurn = true;
+      for (let i = cards.length - 1; i >= 0; i--) {
+        if (cards[i].type === "order_preview") cards.splice(i, 1);
+      }
     } else if (!parsed.isError && name === "place_order") {
       nextPendingConfirmationId = null;
       nextPendingRequiresHighValue = false;
@@ -788,13 +812,20 @@ export async function runGenieTurn(input: GenieChatInput): Promise<GenieChatOutp
         };
       }
 
+      const wantsIncognito =
+        Boolean(input.incognito) ||
+        /\b(incognito|private\s+order|don'?t\s+train|without\s+training)\b/i.test(userMessage);
       const placed = await callMcpTool("place_order", {
         confirmation_id: input.pendingConfirmationId,
         confirm_high_value: Boolean(input.pendingRequiresHighValue),
+        incognito: wantsIncognito,
       });
       if (!placed.isError) {
         const d = placed.data;
-        const okReply = `Order **${d.orderId}** placed at **${d.restaurantName ?? "your restaurant"}** for **₹${d.totalInr}**! Estimated delivery: **~${d.etaMin} minutes**. I'll stream live status updates right here.`;
+        const incNote = wantsIncognito
+          ? " *(AI Incognito Mode: excluded from preference memory & auto-hides from history after 3h.)*"
+          : "";
+        const okReply = `Order **${d.orderId}** placed at **${d.restaurantName ?? "your restaurant"}** for **₹${d.totalInr}**! Estimated delivery: **~${d.etaMin} minutes**.${incNote} I'll stream live status updates right here.`;
         onEvent?.({ type: "token", data: { text: okReply } });
         return {
           reply: okReply,
@@ -832,9 +863,10 @@ export async function runGenieTurn(input: GenieChatInput): Promise<GenieChatOutp
 
       // Expired or cart changed after preview — refresh ONE clean preview for the user.
       const fresh = await callMcpTool("preview_order", {});
+      const cleanErr = String(placed.data.message ?? errCode).replace(/\.+$/, "");
       const retryReply = !fresh.isError
-        ? `Your previous preview couldn't be used (${String(placed.data.message ?? errCode)}). I've created a fresh preview for **₹${fresh.data.totalInr}** (ETA **~${fresh.data.etaMin} min**). Shall I confirm and place this order?`
-        : `Couldn't place the order: ${String(placed.data.message ?? errCode)}.`;
+        ? `Your previous preview couldn't be used (${cleanErr}). I've created a fresh preview for **₹${fresh.data.totalInr}** (ETA **~${fresh.data.etaMin} min**). Shall I confirm and place this order?`
+        : `Couldn't place the order: ${cleanErr}.`;
       onEvent?.({ type: "token", data: { text: retryReply } });
       return {
         reply: retryReply,

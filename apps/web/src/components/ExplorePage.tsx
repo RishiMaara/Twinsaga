@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import { ArrowLeft, ArrowUpDown, Check, ChevronDown, Clock, Eye, EyeOff, Flame, IndianRupee, Lock, Plus, Search, ShieldAlert, ShieldCheck, Sparkles, Star, X } from "lucide-react";
+import { createPortal } from "react-dom";
+import { ArrowLeft, ArrowUpDown, CalendarClock, Check, ChevronDown, Clock, Eye, EyeOff, Flame, IndianRupee, Loader2, Lock, Plus, Search, ShieldAlert, ShieldCheck, Sparkles, Star, UtensilsCrossed, X, Zap } from "lucide-react";
 import { api } from "../api";
 import { FoodImage, getDishImageUrl, getDishVariantInfo, getRestaurantImageUrl } from "../lib/foodImages";
 import { playAvatarSound, playBudgetTierSound, playSound } from "../lib/sounds";
@@ -357,6 +358,18 @@ interface RestCard {
   minPriceInr: number;
   deliveryFeeInr: number;
   safeMatchingDishCount: number;
+  topDishes?: Array<{
+    dishId?: string;
+    name: string;
+    priceInr?: number;
+    diet?: string;
+    jainFriendly?: boolean;
+    spiceLevel?: number;
+    allergens?: string[];
+    prepTimeMin?: number;
+    etaMin?: number;
+    rating?: number;
+  }>;
   securityFlags: string[];
 }
 
@@ -437,8 +450,59 @@ export const ExplorePage: React.FC<{
   const [cuisine, setCuisine] = useState("All");
   const [under300, setUnder300] = useState(false);
   const [spicyOnly, setSpicyOnly] = useState(false);
+  const [boltOnly, setBoltOnly] = useState(false);
+  const [dineoutTarget, setDineoutTarget] = useState<{ id: string; name: string; area: string } | null>(null);
+  const [dineGuests, setDineGuests] = useState(2);
+  const [dineDate, setDineDate] = useState(() => new Date().toISOString().slice(0, 10));
+  const [dineSlot, setDineSlot] = useState("8:00 PM");
+  const [dineNote, setDineNote] = useState("");
+  const [dineBusy, setDineBusy] = useState(false);
+  const [dineError, setDineError] = useState<string | null>(null);
+  const [myBookings, setMyBookings] = useState<Array<{ id: string; bookingCode: string; restaurantName: string; bookingDate: string; timeSlot: string; status: string }>>([]);
+  const [dineConfirmed, setDineConfirmed] = useState<{ bookingCode: string; restaurantName: string; partySize: number; timeSlot: string; bookingDate: string; discountLabel: string } | null>(null);
+
+  useEffect(() => {
+    if (!dineoutTarget) return;
+    setDineError(null);
+    api
+      .getDineoutBookings()
+      .then((res) => setMyBookings(res.bookings.filter((b) => b.status === "CONFIRMED")))
+      .catch(() => {});
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setDineoutTarget(null);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [dineoutTarget]);
+
+  const submitDineoutBooking = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!dineoutTarget || dineBusy) return;
+    setDineError(null);
+    setDineBusy(true);
+    try {
+      const res = await api.bookTable({
+        restaurantIdOrName: dineoutTarget.id,
+        partySize: dineGuests,
+        bookingDate: dineDate,
+        timeSlot: dineSlot,
+        specialNote: dineNote.trim() || undefined,
+      });
+      setDineConfirmed(res.booking);
+      setMyBookings((prev) => [res.booking, ...prev]);
+      triggerGenieReaction(`Table booked! Pass ${res.booking.bookingCode} • 20% Off!`, "celebrate", "order");
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "Could not book table.";
+      setDineError(msg);
+      triggerGenieReaction(msg, "alarm");
+    } finally {
+      setDineBusy(false);
+    }
+  };
   const [sortBy, setSortBy] = useState<"relevance" | "eta" | "rating" | "price">("relevance");
   const [sortOpen, setSortOpen] = useState(false);
+  const [sortSpinKey, setSortSpinKey] = useState(0);
+  const [addingQuickDishId, setAddingQuickDishId] = useState<string | null>(null);
   const sortRef = useRef<HTMLDivElement | null>(null);
   const [burstMap, setBurstMap] = useState<
     Record<string, { key: number; label: string; mood: "celebrate" | "delicious" | "spicy"; badgeClass: string }>
@@ -466,13 +530,13 @@ export const ExplorePage: React.FC<{
     return () => window.clearInterval(t);
   }, [heroTaglines.length, user.city]);
 
-  const searchPlaceholders = useMemo(
+  const searchSuggestions = useMemo(
     () => [
-      `Search "Masala Dosa" in ${user.city}...`,
-      "Craving sizzling Biryani under ₹300?",
-      `Try "Paneer Butter Masala" or "Chaat"...`,
-      user.diet === "jain" ? "Find pure Jain dishes near you..." : `Find spicy ${user.diet} meals nearby...`,
-      "Search kitchens, dishes, or areas...",
+      { label: `Search "Masala Dosa" in ${user.city}... (Tab)`, query: "Masala Dosa" },
+      { label: `Craving sizzling Biryani? (Tab)`, query: "Biryani" },
+      { label: `Try "Idli Dosa" for tiffin... (Tab)`, query: "Idli Dosa" },
+      { label: user.diet === "jain" ? `Find "Paneer" Jain dishes... (Tab)` : `Try "Crab Masala" or "Chaat"... (Tab)`, query: user.diet === "jain" ? "Paneer" : "Crab Masala" },
+      { label: `Search "Paneer Butter Masala"... (Tab)`, query: "Paneer" },
     ],
     [user.city, user.diet]
   );
@@ -480,10 +544,10 @@ export const ExplorePage: React.FC<{
   useEffect(() => {
     if (query.trim().length > 0) return;
     const t = window.setInterval(() => {
-      setSearchPlaceholderIdx((i) => (i + 1) % searchPlaceholders.length);
+      setSearchPlaceholderIdx((i) => (i + 1) % searchSuggestions.length);
     }, 3200);
     return () => window.clearInterval(t);
-  }, [query, searchPlaceholders.length]);
+  }, [query, searchSuggestions.length]);
 
   useEffect(() => {
     const onDocClick = (e: MouseEvent) => {
@@ -533,25 +597,169 @@ export const ExplorePage: React.FC<{
     };
   }, [user.city, listCacheKey, spicyOnly]);
 
-  // Instant (<1ms) client-side filtering & sorting — zero network round-trips on typing/chips/sort!
+  // Normalize common food typos locally and run live Hybrid BM25 + Vector RRF dish search across all 3,000 dishes!
+  const normalizeFoodQuery = (raw: string) =>
+    raw
+      .trim()
+      .toLowerCase()
+      .replace(/\b(briyani|biriyani|bryani|biriani)\b/g, "biryani")
+      .replace(/\bdesert\b/g, "dessert")
+      .replace(/\bpanneer\b|\bpanir\b/g, "paneer")
+      .replace(/\bidl(?:y|ies|ee)\b/g, "idli")
+      .replace(/\bdhosa\b/g, "dosa")
+      .replace(/\bwada\b/g, "vada")
+      .replace(/\bchiken\b|\bchickn\b/g, "chicken")
+      .replace(/\bgulam\s+gamun\b/g, "gulab jamun");
+
+  const [remoteSearchRests, setRemoteSearchRests] = useState<RestCard[] | null>(null);
+  const [searchLoading, setSearchLoading] = useState(false);
+
+  useEffect(() => {
+    const cleanQ = normalizeFoodQuery(query);
+    if (cleanQ.length < 2) {
+      setRemoteSearchRests(null);
+      setSearchLoading(false);
+      return;
+    }
+    let cancelled = false;
+    setSearchLoading(true);
+    const t = window.setTimeout(() => {
+      api
+        .listRestaurants(user.city, {
+          query: cleanQ,
+          minSpice: spicyOnly ? 2 : undefined,
+          limit: 25,
+        })
+        .then((res) => {
+          if (!cancelled) setRemoteSearchRests(res.restaurants as RestCard[]);
+        })
+        .catch(() => {
+          if (!cancelled) setRemoteSearchRests([]);
+        })
+        .finally(() => {
+          if (!cancelled) setSearchLoading(false);
+        });
+    }, 180);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(t);
+    };
+  }, [query, user.city, spicyOnly]);
+
+  // Hybrid search combines live dish-level backend matches + instant local filtering!
   const restaurants = useMemo(() => {
-    const q = query.trim().toLowerCase();
+    const q = normalizeFoodQuery(query);
     const c = cuisine === "All" ? "" : cuisine.toLowerCase();
-    const filtered = baseRestaurants.filter((r) => {
+    const boltCutoffEta =
+      baseRestaurants.length > 0
+        ? Math.max(35, Math.min(...baseRestaurants.map((x) => x.etaMin)) + 6)
+        : 35;
+    const sourcePool = q.length >= 2 && remoteSearchRests !== null ? remoteSearchRests : baseRestaurants;
+    const filtered = sourcePool.filter((r) => {
       if (under300 && r.minPriceInr > 300) return false;
+      if (boltOnly && r.etaMin > boltCutoffEta) return false;
       if (c && !r.cuisineTags.some((tag) => tag.toLowerCase().includes(c))) return false;
-      if (q) {
-        const hay = `${r.name} ${r.area} ${r.cuisineTags.join(" ")} ${r.description}`.toLowerCase();
+      // When using instant cache before remote finishes, match restaurant + dish names too!
+      if (q && remoteSearchRests === null) {
+        const dishNames = (r.topDishes ?? []).map((d) => d.name).join(" ");
+        const hay = `${r.name} ${r.area} ${r.cuisineTags.join(" ")} ${r.description} ${dishNames}`.toLowerCase();
         if (!hay.includes(q)) return false;
       }
       return true;
     });
     const sorted = [...filtered];
-    if (sortBy === "eta") sorted.sort((a, b) => a.etaMin - b.etaMin);
+    if (boltOnly || sortBy === "eta") sorted.sort((a, b) => a.etaMin - b.etaMin);
     else if (sortBy === "rating") sorted.sort((a, b) => b.rating - a.rating);
     else if (sortBy === "price") sorted.sort((a, b) => a.minPriceInr - b.minPriceInr);
     return sorted;
-  }, [baseRestaurants, query, cuisine, under300, sortBy]);
+  }, [baseRestaurants, remoteSearchRests, query, cuisine, under300, boltOnly, sortBy]);
+
+  // Direct dish cards when searching food (e.g. "idly dosa" shows Idli Sambar & Masala Dosa cards right on top!)
+  const matchingDishes = useMemo(() => {
+    const cleanQ = normalizeFoodQuery(query);
+    if (cleanQ.length < 2) return [];
+    const tokens = cleanQ.split(/\s+/).filter((t) => t.length >= 2);
+    const seen = new Set<string>();
+    const list: Array<{
+      dishId: string;
+      name: string;
+      priceInr: number;
+      diet: string;
+      jainFriendly: boolean;
+      spiceLevel: number;
+      etaMin: number;
+      rating: number;
+      restaurantId: string;
+      restaurantName: string;
+      cuisine: string;
+    }> = [];
+    for (const r of restaurants) {
+      for (const d of r.topDishes ?? []) {
+        if (!d.dishId || d.priceInr == null) continue;
+        if (under300 && d.priceInr > 300) continue;
+        if (spicyOnly && (d.spiceLevel ?? 0) < 2) continue;
+        const nameLow = d.name.toLowerCase();
+        const matchesToken = tokens.length === 0 || tokens.some((t) => nameLow.includes(t));
+        if (!matchesToken) continue;
+        const key = `${r.id}|${nameLow}|${d.priceInr}`;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        list.push({
+          dishId: d.dishId,
+          name: d.name,
+          priceInr: d.priceInr,
+          diet: d.diet ?? (r.pureVeg ? "veg" : "nonveg"),
+          jainFriendly: Boolean(d.jainFriendly),
+          spiceLevel: d.spiceLevel ?? 1,
+          etaMin: d.etaMin ?? r.etaMin,
+          rating: d.rating ?? r.rating,
+          restaurantId: r.id,
+          restaurantName: r.name,
+          cuisine: r.cuisineTags[0] ?? "",
+        });
+      }
+    }
+    if (sortBy === "price") list.sort((a, b) => a.priceInr - b.priceInr);
+    else if (sortBy === "eta" || boltOnly) list.sort((a, b) => a.etaMin - b.etaMin);
+    else if (sortBy === "rating") list.sort((a, b) => b.rating - a.rating);
+    else {
+      list.sort((a, b) => {
+        const aHits = tokens.filter((t) => a.name.toLowerCase().includes(t)).length;
+        const bHits = tokens.filter((t) => b.name.toLowerCase().includes(t)).length;
+        return bHits - aHits || b.rating - a.rating || a.priceInr - b.priceInr;
+      });
+    }
+    return list.slice(0, 24);
+  }, [restaurants, query, under300, spicyOnly, boltOnly, sortBy]);
+
+  const handleQuickAddDish = async (d: {
+    dishId: string;
+    name: string;
+    spiceLevel: number;
+    restaurantId: string;
+    restaurantName: string;
+  }) => {
+    const switching = Boolean(currentCartRestaurantId) && currentCartRestaurantId !== d.restaurantId;
+    if (switching) {
+      const ok = window.confirm(
+        `Your bag has items from ${currentCartRestaurantName ?? "another restaurant"}. Replace your bag with ${d.name} from ${d.restaurantName}?`
+      );
+      if (!ok) return;
+    }
+    setAddingQuickDishId(d.dishId);
+    try {
+      const cart = await api.addToCart(d.dishId, 1, switching);
+      onCartChanged(cart);
+      triggerAddBurst({ id: d.dishId, name: d.name, spiceLevel: d.spiceLevel });
+      playSound("add");
+      triggerGenieReaction(`Yum! Added ${d.name} from ${d.restaurantName}!`, "delicious", undefined, true);
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : "Could not add dish";
+      triggerGenieReaction(msg, "alarm");
+    } finally {
+      setAddingQuickDishId(null);
+    }
+  };
 
   const fetchMenuCached = (restId: string): Promise<MenuDish[]> => {
     const key = `${profileKey}|${restId}`;
@@ -651,8 +859,8 @@ export const ExplorePage: React.FC<{
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [initialRestaurantId, baseRestaurants, loading]);
 
-  const triggerAddBurst = (dish: MenuDish) => {
-    const meta = getAddBurstMeta(dish);
+  const triggerAddBurst = (dish: { id: string; name: string; spiceLevel: number }) => {
+    const meta = getAddBurstMeta(dish as MenuDish);
     const key = Date.now() + Math.floor(Math.random() * 10000);
     setBurstMap((prev) => ({ ...prev, [dish.id]: { key, ...meta } }));
     const oldTimer = burstTimersRef.current[dish.id];
@@ -1062,7 +1270,7 @@ export const ExplorePage: React.FC<{
       className="explore-themed-canvas flex-1 overflow-y-auto px-4 py-6 md:px-8"
     >
       <div className="mx-auto max-w-5xl space-y-5">
-        <div className="relative z-30 flex min-h-[126px] flex-wrap items-center justify-between gap-4 rounded-3xl border border-stone-200/70 bg-stone-900 px-6 py-5 shadow-md">
+        <div className="explore-hero-card relative z-30 flex min-h-[126px] flex-wrap items-center justify-between gap-4 rounded-3xl border border-stone-200/70 bg-stone-900 px-6 py-5 shadow-md">
           {cityHeroMeta && (
             <div className="pointer-events-none absolute inset-0 overflow-hidden rounded-3xl">
               {/* Full-bleed right-focused landmark photo with seamless CSS alpha fade (zero vertical seam!) */}
@@ -1127,17 +1335,21 @@ export const ExplorePage: React.FC<{
                 <>
                   <button
                     type="button"
-                    onClick={() => setSortOpen((v) => !v)}
-                    className={`inline-flex items-center gap-2 rounded-2xl border px-3.5 py-2 text-xs font-bold shadow-sm transition ${
+                    data-tour="sort-btn"
+                    onClick={() => {
+                      playSound("select");
+                      setSortOpen((v) => !v);
+                    }}
+                    className={`inline-flex items-center gap-2 rounded-2xl border px-3.5 py-2 text-xs font-bold shadow-sm transition active:scale-95 ${
                       sortOpen
                         ? "border-orange-400 bg-orange-50 text-orange-800"
                         : "border-stone-200 bg-white text-stone-700 hover:border-orange-300 hover:bg-stone-50"
                     }`}
                   >
-                    <ArrowUpDown className="h-3.5 w-3.5 text-orange-500" />
+                    <ArrowUpDown key={sortSpinKey} className={`h-3.5 w-3.5 text-orange-500 ${sortSpinKey > 0 ? "sort-icon-spin" : ""}`} />
                     <ActiveIcon className="h-3.5 w-3.5" />
                     <span>{activeSort.label}</span>
-                    <ChevronDown className={`h-3.5 w-3.5 transition-transform ${sortOpen ? "rotate-180" : ""}`} />
+                    <ChevronDown className={`h-3.5 w-3.5 transition-transform duration-200 ${sortOpen ? "rotate-180" : ""}`} />
                   </button>
 
                   {sortOpen && (
@@ -1151,7 +1363,9 @@ export const ExplorePage: React.FC<{
                             type="button"
                             onClick={() => {
                               setSortBy(opt.id);
+                              setSortSpinKey((k) => k + 1);
                               setSortOpen(false);
+                              playSound("toggle_on");
                               triggerGenieReaction(pickVariedLine(`sort_${opt.id}`, opt.lines), opt.mood);
                             }}
                             className={`flex w-full items-center justify-between gap-2 rounded-xl px-3 py-2 text-left transition ${
@@ -1187,18 +1401,32 @@ export const ExplorePage: React.FC<{
 
         {/* Interactive Search & Animated Quick Filter Bar */}
         <div className="flex flex-wrap items-center gap-2.5">
-          <div className="explore-search-shell group/srch relative flex-1 min-w-[220px] rounded-2xl border border-stone-200 bg-white transition-all duration-200">
-            <Search
-              className={`pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 transition-all duration-200 ${
-                query.trim()
-                  ? "scale-110 text-orange-500"
-                  : "text-stone-400 group-focus-within/srch:scale-110 group-focus-within/srch:text-orange-500"
-              }`}
-            />
+          <div data-tour="explore-search" className="explore-search-shell group/srch relative flex-1 min-w-[220px] rounded-2xl border border-stone-200 bg-white transition-all duration-200">
+            {searchLoading ? (
+              <Loader2 className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 animate-spin text-orange-500" />
+            ) : (
+              <Search
+                className={`pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 transition-all duration-200 ${
+                  query.trim()
+                    ? "scale-110 text-orange-500"
+                    : "text-stone-400 group-focus-within/srch:scale-110 group-focus-within/srch:text-orange-500"
+                }`}
+              />
+            )}
             <input
               value={query}
               onChange={(e) => setQuery(e.target.value)}
-              placeholder={searchPlaceholders[searchPlaceholderIdx]}
+              onKeyDown={(e) => {
+                if (e.key === "Tab" && !query.trim()) {
+                  const pick = searchSuggestions[searchPlaceholderIdx % searchSuggestions.length];
+                  if (pick) {
+                    e.preventDefault();
+                    setQuery(pick.query);
+                    playSound("select");
+                  }
+                }
+              }}
+              placeholder={searchSuggestions[searchPlaceholderIdx % searchSuggestions.length]?.label}
               className="w-full rounded-2xl bg-transparent py-2.5 pl-10 pr-9 text-sm font-medium outline-none"
             />
             {query && (
@@ -1216,6 +1444,7 @@ export const ExplorePage: React.FC<{
             )}
           </div>
 
+          <div data-tour="explore-filters-all" className="flex flex-wrap items-center gap-2">
           <button
             type="button"
             onClick={() => {
@@ -1290,6 +1519,54 @@ export const ExplorePage: React.FC<{
               Spicy
             </button>
           </div>
+
+          <div className="relative">
+            {boltOnly && (
+              <>
+                {[
+                  { icon: "⚡", dx: "-18px", delay: "0s", dur: "0.85s" },
+                  { icon: "✨", dx: "0px", delay: "0.22s", dur: "0.75s" },
+                  { icon: "⚡", dx: "18px", delay: "0.4s", dur: "0.9s" },
+                ].map((sp, i) => (
+                  <span
+                    key={i}
+                    aria-hidden="true"
+                    className="bolt-spark text-xs"
+                    style={{ "--dx": sp.dx, "--dur": sp.dur, animationDelay: sp.delay } as React.CSSProperties}
+                  >
+                    {sp.icon}
+                  </span>
+                ))}
+              </>
+            )}
+            <button
+              type="button"
+              data-tour="bolt-btn"
+              onClick={() => {
+                const next = !boltOnly;
+                setBoltOnly(next);
+                if (next) {
+                  playSound("toggle_on");
+                  triggerGenieReaction("Twiggy Bolt ON! Showing fastest kitchens around you!", "delivery", undefined, true);
+                } else {
+                  playSound("toggle_off");
+                }
+              }}
+              className={`group/bolt relative inline-flex items-center gap-1.5 overflow-hidden rounded-2xl border px-4 py-2.5 text-xs font-extrabold transition-all active:scale-95 ${
+                boltOnly
+                  ? "bolt-surge-btn border-amber-400 text-stone-950"
+                  : "border-stone-200 bg-white text-stone-700 hover:border-amber-400 hover:bg-amber-50/70"
+              }`}
+            >
+              <Zap
+                className={`h-3.5 w-3.5 transition-transform duration-200 group-hover/bolt:scale-125 group-hover/bolt:-rotate-12 ${
+                  boltOnly ? "fill-stone-950 text-stone-950 animate-bounce" : "text-amber-500"
+                }`}
+              />
+              <span>Bolt</span>
+            </button>
+          </div>
+          </div>
         </div>
 
         {/* Interactive Theme-Animated Cuisine Chips (tight spacing below search bar!) */}
@@ -1346,21 +1623,145 @@ export const ExplorePage: React.FC<{
           })}
         </div>
 
-        {/* Restaurant Grid */}
-        {loading ? (
+        {/* Direct Matching Dishes Section when user searches food (e.g. "idly dosa") */}
+        {matchingDishes.length > 0 && (
+          <section className="space-y-2.5">
+            <div className="flex items-center justify-between gap-2">
+              <h2 className="flex items-center gap-1.5 text-xs font-extrabold uppercase tracking-wider text-orange-600">
+                <UtensilsCrossed className="h-3.5 w-3.5" />
+                Matching Dishes ({matchingDishes.length})
+              </h2>
+              <span className="text-[10.5px] font-semibold text-stone-400">
+                Safe for your {user.diet} profile
+              </span>
+            </div>
+            <div
+              key={`dishes_${sortBy}_${under300}_${spicyOnly}_${boltOnly}_${query}`}
+              className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3"
+            >
+              {matchingDishes.map((d, dIdx) => {
+                const isVeg = d.diet === "veg" || d.diet === "jain";
+                const variant = getDishVariantInfo(d.name);
+                const isBursting = Boolean(burstMap[d.dishId]);
+                return (
+                  <div
+                    key={`${d.restaurantId}_${d.dishId}`}
+                    style={{ animationDelay: `${Math.min(dIdx * 32, 260)}ms` }}
+                    className={`sort-card-anim group/qd relative flex items-center gap-3 overflow-visible rounded-2xl border p-2.5 shadow-sm transition hover:-translate-y-0.5 hover:shadow-md ${
+                      isBursting ? "z-50 border-emerald-400 bg-white" : "z-10 border-stone-200/80 bg-white hover:border-orange-300"
+                    }`}
+                  >
+                    <div className={`relative h-16 w-16 shrink-0 overflow-hidden rounded-xl ${variant.frameClass}`}>
+                      <FoodImage
+                        src={getDishImageUrl(d.name, d.cuisine)}
+                        alt={d.name}
+                        className={`h-full w-full transition-transform duration-300 group-hover/qd:scale-110 ${variant.imgClass}`}
+                      />
+                      {variant.label && (
+                        <span
+                          className={`absolute bottom-0.5 left-0.5 rounded px-1 py-0.5 text-[7.5px] font-black leading-none tracking-wide ${variant.badgeClass}`}
+                        >
+                          {variant.label}
+                        </span>
+                      )}
+                    </div>
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center gap-1.5">
+                        <span
+                          className={`inline-flex h-3.5 w-3.5 shrink-0 items-center justify-center rounded-sm border ${
+                            isVeg ? "border-emerald-600" : d.diet === "eggetarian" ? "border-amber-500" : "border-red-600"
+                          }`}
+                        >
+                          <span
+                            className={`h-1.5 w-1.5 rounded-full ${
+                              isVeg ? "bg-emerald-600" : d.diet === "eggetarian" ? "bg-amber-500" : "bg-red-600"
+                            }`}
+                          />
+                        </span>
+                        <span className="truncate text-[12.5px] font-extrabold text-stone-900">{d.name}</span>
+                      </div>
+                      <div className="mt-0.5 truncate text-[10.5px] font-semibold text-stone-500">
+                        {d.restaurantName} • {d.etaMin}m
+                      </div>
+                      <p className="dish-desc-text mt-0.5 line-clamp-1 text-[10px] leading-snug text-stone-500">
+                        {buildAppetizingTagline({
+                          name: d.name,
+                          category: d.cuisine,
+                          spiceLevel: d.spiceLevel,
+                          jainFriendly: d.jainFriendly,
+                        })}
+                      </p>
+                      <div className="mt-1.5 flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-1.5">
+                          <span className="text-xs font-extrabold text-stone-900">₹{d.priceInr.toFixed(0)}</span>
+                          {d.spiceLevel >= 2 && (
+                            <span className="text-[10px]" title={`Spice ${d.spiceLevel}/5`}>
+                              {"🌶️".repeat(Math.min(3, d.spiceLevel))}
+                            </span>
+                          )}
+                        </div>
+                        <div className="relative shrink-0">
+                          {burstMap[d.dishId] && (
+                            <span
+                              key={burstMap[d.dishId].key}
+                              aria-hidden="true"
+                              className={`animate-add-burst pointer-events-none absolute -top-9 right-0 z-[60] flex items-center gap-1 whitespace-nowrap rounded-full border px-2.5 py-0.5 text-[10px] font-extrabold shadow-xl ${burstMap[d.dishId].badgeClass}`}
+                            >
+                              <GenieMascot mood={burstMap[d.dishId].mood} size={20} />
+                              {burstMap[d.dishId].label}
+                            </span>
+                          )}
+                          <button
+                            type="button"
+                            disabled={addingQuickDishId === d.dishId}
+                            onClick={() => void handleQuickAddDish(d)}
+                            className={`inline-flex shrink-0 items-center gap-0.5 rounded-lg px-2.5 py-1 text-[10.5px] font-extrabold text-white shadow-sm transition active:scale-95 disabled:opacity-50 ${
+                              burstMap[d.dishId]
+                                ? "scale-105 bg-emerald-600 shadow-emerald-500/30"
+                                : "bg-orange-600 hover:bg-orange-700"
+                            }`}
+                          >
+                            {burstMap[d.dishId] ? (
+                              <>
+                                <Check className="h-3 w-3" />
+                                Added
+                              </>
+                            ) : (
+                              <>
+                                <Plus className="h-3 w-3" />
+                                {addingQuickDishId === d.dishId ? "..." : "Add"}
+                              </>
+                            )}
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </section>
+        )}
+
+        {/* Restaurant Grid (hidden during dish searches so ONLY matching dishes show!) */}
+        {matchingDishes.length === 0 && (loading ? (
           <div className="py-12 text-center text-sm text-stone-400">Searching safe kitchens...</div>
         ) : restaurants.length === 0 ? (
           <div className="rounded-2xl border border-stone-200 bg-white p-10 text-center text-sm text-stone-500">
             No open restaurants matched your filters. Try clearing a filter!
           </div>
         ) : (
-          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-            {restaurants.map((r) => (
+          <div
+            key={`rests_${sortBy}_${cuisine}_${under300}_${spicyOnly}_${boltOnly}`}
+            className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3"
+          >
+            {restaurants.map((r, rIdx) => (
               <button
                 key={r.id}
+                style={{ animationDelay: `${Math.min(rIdx * 38, 300)}ms` }}
                 onMouseEnter={() => prefetchMenu(r.id)}
                 onClick={() => void openMenu(r)}
-                className="group flex flex-col justify-between overflow-hidden rounded-2xl border border-stone-200/80 bg-white text-left shadow-sm transition hover:-translate-y-0.5 hover:border-orange-300 hover:shadow-md"
+                className="sort-card-anim group flex flex-col justify-between overflow-hidden rounded-2xl border border-stone-200/80 bg-white text-left shadow-sm transition hover:-translate-y-0.5 hover:border-orange-300 hover:shadow-md"
               >
                 <div className="relative h-32 w-full overflow-hidden">
                   <FoodImage
@@ -1372,6 +1773,11 @@ export const ExplorePage: React.FC<{
                   <span className="absolute right-2.5 top-2.5 inline-flex items-center gap-0.5 rounded-lg bg-emerald-600/95 px-2 py-0.5 text-[11px] font-bold text-white shadow">
                     <Star className="h-3 w-3 fill-white" /> {r.rating}
                   </span>
+                  {r.etaMin <= Math.max(35, Math.min(...baseRestaurants.map((x) => x.etaMin)) + 6) && (
+                    <span className="absolute left-2.5 top-2.5 inline-flex items-center gap-0.5 rounded-full bg-amber-400 px-2 py-0.5 text-[10px] font-black text-stone-950 shadow">
+                      <Zap className="h-2.5 w-2.5 fill-stone-950" /> BOLT
+                    </span>
+                  )}
                   <span className="absolute bottom-2 left-2.5 rounded-full bg-black/55 px-2.5 py-0.5 text-[10px] font-bold text-white backdrop-blur">
                     {r.etaMin} min • From ₹{r.minPriceInr}
                   </span>
@@ -1396,12 +1802,190 @@ export const ExplorePage: React.FC<{
                       🛡 Injection neutralized
                     </div>
                   )}
+                  <div
+                    role="button"
+                    tabIndex={0}
+                    data-tour={rIdx === 0 ? "dineout-btn" : undefined}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      playSound("select");
+                      setDineConfirmed(null);
+                      setDineNote("");
+                      setDineoutTarget({ id: r.id, name: r.name, area: r.area });
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter" || e.key === " ") {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        setDineConfirmed(null);
+                        setDineoutTarget({ id: r.id, name: r.name, area: r.area });
+                      }
+                    }}
+                    className="mt-2.5 flex items-center justify-center gap-1.5 rounded-xl border border-orange-200 bg-orange-50/70 py-1.5 text-[11px] font-extrabold text-orange-700 transition hover:bg-orange-100"
+                  >
+                    <UtensilsCrossed className="h-3 w-3" />
+                    Book Table • 20% Off
+                  </div>
                 </div>
               </button>
             ))}
           </div>
-        )}
+        ))}
       </div>
+
+      {/* Twiggy Dineout Instant Reservation Modal (Portaled above header/sidebar!) */}
+      {dineoutTarget && createPortal(
+        <div
+          className="fixed inset-0 z-[110] flex items-center justify-center bg-black/50 p-4 backdrop-blur-xs"
+          onClick={() => setDineoutTarget(null)}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label="Reserve Table"
+            className="max-h-[90dvh] w-full max-w-md overflow-y-auto rounded-3xl border border-stone-200 bg-white p-6 shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="mb-4 flex items-start justify-between gap-3">
+              <div>
+                <div className="mb-1 inline-flex items-center gap-1 rounded-full bg-orange-100 px-2.5 py-0.5 text-[10px] font-black uppercase tracking-wider text-orange-700">
+                  <UtensilsCrossed className="h-3 w-3" /> Twiggy Dineout • Flat 20% Off
+                </div>
+                <h3 className="text-lg font-extrabold text-stone-900">{dineoutTarget.name}</h3>
+                <p className="text-xs text-stone-500">{dineoutTarget.area}, {user.city}</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setDineoutTarget(null)}
+                className="rounded-lg p-1 text-stone-400 hover:bg-stone-100 hover:text-stone-700"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            {dineConfirmed ? (
+              <div className="space-y-4 rounded-2xl border border-emerald-200 bg-emerald-50/70 p-4 text-center">
+                <div className="mx-auto flex justify-center">
+                  <GenieMascot mood="celebrate" size={64} showBadge />
+                </div>
+                <div className="text-xs font-bold uppercase tracking-wider text-emerald-700">
+                  Table Reserved!
+                </div>
+                <div className="font-mono text-2xl font-black text-stone-900">
+                  {dineConfirmed.bookingCode}
+                </div>
+                <div className="inline-flex rounded-full bg-emerald-600 px-3 py-1 text-[11px] font-bold text-white">
+                  {dineConfirmed.discountLabel}
+                </div>
+                <div className="text-xs text-stone-700">
+                  {dineConfirmed.partySize} guests • {dineConfirmed.bookingDate} at {dineConfirmed.timeSlot}
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setDineoutTarget(null)}
+                  className="w-full rounded-xl bg-stone-900 py-2.5 text-xs font-bold text-white hover:bg-orange-600"
+                >
+                  Done
+                </button>
+              </div>
+            ) : (
+              <form onSubmit={(e) => void submitDineoutBooking(e)} className="space-y-4 text-xs">
+                {dineError && (
+                  <div className="rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-[11.5px] font-semibold text-red-700">
+                    {dineError}
+                  </div>
+                )}
+                <div className="grid grid-cols-2 items-end gap-3">
+                  <div>
+                    <label className="mb-1.5 block font-bold text-stone-700">Guests (1–12)</label>
+                    <input
+                      type="number"
+                      min={1}
+                      max={12}
+                      value={dineGuests}
+                      onChange={(e) => setDineGuests(Math.max(1, Math.min(12, Number(e.target.value) || 2)))}
+                      className="h-10 w-full rounded-xl border border-stone-200 bg-white px-3 text-xs font-bold outline-none transition focus:border-orange-500"
+                    />
+                  </div>
+                  <div>
+                    <label className="mb-1.5 block font-bold text-stone-700">Date</label>
+                    <input
+                      type="date"
+                      value={dineDate}
+                      onChange={(e) => {
+                        setDineDate(e.target.value);
+                        setDineError(null);
+                      }}
+                      className="h-10 w-full rounded-xl border border-stone-200 bg-white px-3 text-xs font-semibold outline-none transition focus:border-orange-500"
+                    />
+                  </div>
+                </div>
+                <div>
+                  <label className="mb-1.5 flex items-center gap-1.5 font-bold text-stone-700">
+                    <CalendarClock className="h-3.5 w-3.5 text-orange-500" />
+                    <span>Time Slot</span>
+                  </label>
+                  <div className="grid grid-cols-3 gap-1.5 sm:grid-cols-5">
+                    {["6:30 PM", "7:30 PM", "8:00 PM", "8:30 PM", "9:30 PM"].map((slot) => {
+                      const clash = myBookings.find(
+                        (b) => b.bookingDate === dineDate && b.timeSlot.toLowerCase() === slot.toLowerCase()
+                      );
+                      const selected = dineSlot === slot && !clash;
+                      return (
+                        <button
+                          key={slot}
+                          type="button"
+                          disabled={Boolean(clash)}
+                          title={clash ? `Already booked at ${clash.restaurantName} (${clash.bookingCode})` : `Reserve ${slot}`}
+                          onClick={() => {
+                            setDineSlot(slot);
+                            setDineError(null);
+                          }}
+                          className={`flex h-10 flex-col items-center justify-center rounded-xl border px-1 text-[10.5px] font-bold leading-tight transition ${
+                            clash
+                              ? "cursor-not-allowed border-stone-200 bg-stone-100 text-stone-400"
+                              : selected
+                                ? "border-orange-500 bg-orange-600 text-white shadow-sm"
+                                : "border-stone-200 bg-stone-50 text-stone-700 hover:border-orange-300 hover:bg-orange-50/50"
+                          }`}
+                        >
+                          <span className={clash ? "line-through" : ""}>{slot}</span>
+                          {clash && <span className="text-[8px] font-extrabold text-red-500">Booked</span>}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+                <input
+                  value={dineNote}
+                  onChange={(e) => setDineNote(e.target.value)}
+                  placeholder="Optional note (e.g. window seat, birthday)..."
+                  className="h-10 w-full rounded-xl border border-stone-200 bg-white px-3 text-xs outline-none transition focus:border-orange-500"
+                />
+                {(() => {
+                  const slotBlocked = myBookings.some(
+                    (b) => b.bookingDate === dineDate && b.timeSlot.toLowerCase() === dineSlot.toLowerCase()
+                  );
+                  return (
+                    <button
+                      type="submit"
+                      disabled={dineBusy || slotBlocked}
+                      className="h-11 w-full rounded-xl bg-gradient-to-r from-orange-500 to-amber-500 text-xs font-extrabold text-white shadow-md transition hover:from-orange-600 hover:to-amber-600 disabled:cursor-not-allowed disabled:opacity-45"
+                    >
+                      {slotBlocked
+                        ? "Pick another time slot (already booked)"
+                        : dineBusy
+                          ? "Booking..."
+                          : `Reserve Table (${dineGuests} guests • 20% Off)`}
+                    </button>
+                  );
+                })()}
+              </form>
+            )}
+          </div>
+        </div>,
+        document.body
+      )}
     </div>
   );
 };

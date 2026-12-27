@@ -66,7 +66,7 @@ const STEPS: Step[] = [
     mood: "detective",
     emoji: "📖",
     line: "I open the real city menu first — zero made-up dishes.",
-    proof: "13/13 tools schema-verified",
+    proof: "15/15 tools schema-verified",
     files: ["apps/api/src/mcp/server.ts", "apps/api/src/services/commerce.ts"],
     tech: "Official Streamable HTTP /mcp server with Zod input/output schemas + city catalog grounding.",
     faq: [

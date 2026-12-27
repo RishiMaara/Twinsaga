@@ -158,6 +158,7 @@ export const orders = pgTable("orders", {
   etaMin: integer("eta_min").notNull(),
   distanceKm: doublePrecision("distance_km").notNull(),
   deliveryAddress: text("delivery_address").notNull(),
+  isIncognito: boolean("is_incognito").notNull().default(false),
   cancelReason: text("cancel_reason"),
   placedAt: timestamp("placed_at", { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
@@ -319,5 +320,25 @@ export const scheduledOrders = pgTable("scheduled_orders", {
   scheduledFor: timestamp("scheduled_for", { withTimezone: true }).notNull(),
   note: text("note"),
   status: text("status").notNull().default("SCHEDULED"), // SCHEDULED | CANCELLED
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+export const tableBookings = pgTable("table_bookings", {
+  id: text("id").primaryKey(),
+  bookingCode: text("booking_code").notNull().unique(),
+  userId: text("user_id")
+    .notNull()
+    .references(() => users.id, { onDelete: "cascade" }),
+  restaurantId: text("restaurant_id")
+    .notNull()
+    .references(() => restaurants.id),
+  restaurantName: text("restaurant_name").notNull(),
+  city: text("city").notNull(),
+  partySize: integer("party_size").notNull(),
+  bookingDate: text("booking_date").notNull(), // YYYY-MM-DD
+  timeSlot: text("time_slot").notNull(), // e.g. "8:00 PM"
+  discountLabel: text("discount_label").notNull().default("20% Off Bill Pass"),
+  status: text("status").notNull().default("CONFIRMED"), // CONFIRMED | CANCELLED
+  specialNote: text("special_note"),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
 });

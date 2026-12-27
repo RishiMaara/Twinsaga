@@ -60,6 +60,7 @@ import { dispatchDueScheduledOrders } from "./services/scheduledOrders.js";
 import { checkRateLimit, getRateLimitBackend } from "./services/rateLimit.js";
 import { getSchedulerBackend, scheduleQStashDispatch, verifyQStashSignature } from "./services/qstash.js";
 import { getContextualSuggestions } from "./services/weather.js";
+import { bookTable, cancelTableBooking, listTableBookings } from "./services/dineout.js";
 import {
   addTicketMessage,
   getWalletSummary,
@@ -251,7 +252,8 @@ app.get("/api/system/architecture", requireAuth, async (req: AuthedRequest, res,
         { name: "update_cart_item", category: "Helper", mandatory: false, guards: ["Owner isolation", "Qty clamp 0..20"] },
         { name: "clear_cart", category: "Helper", mandatory: false, guards: ["Owner isolation"] },
         { name: "get_profile", category: "Helper", mandatory: false, guards: ["Read-only profile"] },
-        { name: "get_order_history", category: "Helper", mandatory: false, guards: ["Owner isolation"] },
+        { name: "get_order_history", category: "Helper", mandatory: false, guards: ["Owner isolation", "AI Incognito 3h window"] },
+        { name: "book_table", category: "Dineout", mandatory: false, guards: ["Open restaurant check", "Party size 1..12", "Instant DIN-XXXX 20% pass"] },
         { name: "report_order_issue", category: "Support", mandatory: false, guards: ["Idempotent wallet refund", "Duplicate ticket guard", "Critical safety escalation"] },
       ],
     });
@@ -562,6 +564,7 @@ app.post("/api/orders", requireAuth, async (req: AuthedRequest, res, next) => {
       .object({
         confirmationId: z.string().min(1),
         confirmHighValue: z.boolean().optional().default(false),
+        incognito: z.boolean().optional().default(false),
       })
       .parse(req.body);
     res.status(201).json(await placeOrder(req.user!, body));
@@ -783,6 +786,40 @@ app.get("/api/orders/:id/stream", requireAuth, async (req: AuthedRequest, res, n
   }
 });
 
+// ─── Twiggy Dineout (Table Booking API) ───────────────────────────────────
+app.get("/api/dineout/bookings", requireAuth, async (req: AuthedRequest, res, next) => {
+  try {
+    res.json({ bookings: await listTableBookings(req.user!) });
+  } catch (err) {
+    next(err);
+  }
+});
+
+app.post("/api/dineout/bookings", requireAuth, async (req: AuthedRequest, res, next) => {
+  try {
+    const body = z
+      .object({
+        restaurantIdOrName: z.string().min(1),
+        partySize: z.number().int().min(1).max(12),
+        bookingDate: z.string().optional(),
+        timeSlot: z.string().min(1),
+        specialNote: z.string().max(200).optional(),
+      })
+      .parse(req.body);
+    res.status(201).json({ booking: await bookTable(req.user!, body) });
+  } catch (err) {
+    next(err);
+  }
+});
+
+app.delete("/api/dineout/bookings/:id", requireAuth, async (req: AuthedRequest, res, next) => {
+  try {
+    res.json({ booking: await cancelTableBooking(req.user!, String(req.params.id)) });
+  } catch (err) {
+    next(err);
+  }
+});
+
 // ─── Real-World Support, Refunds & Wallet Ledger ───────────────────────────
 app.get("/api/wallet", requireAuth, async (req: AuthedRequest, res, next) => {
   try {
@@ -970,6 +1007,7 @@ app.post("/api/conversations/:id/messages", requireAuth, async (req: AuthedReque
       .object({
         message: z.string().min(1).max(1000),
         uiAction: z.enum(["confirm_order", "confirm_high_value"]).nullable().optional(),
+        incognito: z.boolean().optional(),
       })
       .parse(req.body);
 
@@ -1027,6 +1065,7 @@ app.post("/api/conversations/:id/messages", requireAuth, async (req: AuthedReque
       pendingRequiresHighValue: conv.pendingRequiresHighValue,
       pendingTotalInr: conv.pendingTotalInr,
       uiAction: body.uiAction ?? null,
+      incognito: Boolean(body.incognito),
       onEvent: (ev) => sendEvent(ev.type, ev.data),
     });
 

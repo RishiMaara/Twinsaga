@@ -1,8 +1,9 @@
 import React, { useEffect, useState } from "react";
-import { CalendarClock, History, LifeBuoy, RotateCcw, Trash2 } from "lucide-react";
+import { CalendarClock, History, LifeBuoy, RotateCcw, Trash2, UtensilsCrossed } from "lucide-react";
 import { api } from "../api";
 import type { CartState, OrderSummary } from "../types";
 import { OrderTrackerCard } from "./OrderTrackerCard";
+import { OrderReviewBox } from "./OrderReviewBox";
 import { ReportIssueModal } from "./ReportIssueModal";
 import { GenieMascot, triggerGenieReaction } from "./GenieMascot";
 import { FoodImage, getRestaurantImageUrl } from "../lib/foodImages";
@@ -21,15 +22,31 @@ export const OrdersPage: React.FC<{
   const [busyId, setBusyId] = useState<string | null>(null);
   const [issueOrder, setIssueOrder] = useState<OrderSummary | null>(null);
   const [scheduled, setScheduled] = useState<Awaited<ReturnType<typeof api.getScheduledOrders>>["scheduled"]>([]);
+  const [bookings, setBookings] = useState<Awaited<ReturnType<typeof api.getDineoutBookings>>["bookings"]>([]);
 
   const pendingCancelTimersRef = React.useRef<Record<string, number>>({});
 
   const loadScheduled = async () => {
     try {
-      const res = await api.getScheduledOrders();
-      setScheduled(res.scheduled);
+      const [schRes, dinRes] = await Promise.all([
+        api.getScheduledOrders(),
+        api.getDineoutBookings().catch(() => ({ bookings: [] })),
+      ]);
+      setScheduled(schRes.scheduled);
+      setBookings(dinRes.bookings.filter((b) => b.status === "CONFIRMED"));
     } catch {
       // ignore fetch error
+    }
+  };
+
+  const handleCancelBooking = async (id: string, restName: string) => {
+    setBookings((prev) => prev.filter((b) => b.id !== id));
+    try {
+      await api.cancelDineoutBooking(id);
+      triggerGenieReaction(`Cancelled table reservation at ${restName}.`, "sad");
+    } catch (e) {
+      void loadScheduled();
+      triggerGenieReaction(e instanceof Error ? e.message : "Could not cancel reservation.", "alarm");
     }
   };
 
@@ -120,6 +137,48 @@ export const OrdersPage: React.FC<{
             </p>
           </div>
         </div>
+
+        {bookings.length > 0 && (
+          <section className="space-y-2.5">
+            <h2 className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-indigo-600">
+              <UtensilsCrossed className="h-3.5 w-3.5" />
+              Dineout Table Bookings ({bookings.length})
+            </h2>
+            <div className="grid gap-3 sm:grid-cols-2">
+              {bookings.map((b) => (
+                <div
+                  key={b.id}
+                  className="order-card-enter flex flex-col justify-between rounded-2xl border border-indigo-200 bg-gradient-to-br from-indigo-50/70 via-white to-orange-50/40 p-4 shadow-sm"
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <div className="truncate text-sm font-extrabold text-stone-900">{b.restaurantName}</div>
+                      <div className="text-[11px] font-semibold text-indigo-700">
+                        {b.partySize} guests • {b.bookingDate} at {b.timeSlot}
+                      </div>
+                    </div>
+                    <span className="shrink-0 rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-black text-emerald-800">
+                      {b.bookingCode}
+                    </span>
+                  </div>
+                  <div className="mt-3 flex items-center justify-between gap-2 border-t border-indigo-100 pt-2.5">
+                    <span className="rounded-full bg-orange-100 px-2.5 py-0.5 text-[10.5px] font-bold text-orange-800">
+                      {b.discountLabel}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => void handleCancelBooking(b.id, b.restaurantName)}
+                      className="inline-flex items-center gap-1 rounded-xl border border-red-200 bg-white px-2.5 py-1 text-[11px] font-bold text-red-700 hover:bg-red-50"
+                    >
+                      <Trash2 className="h-3 w-3" />
+                      Cancel
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </section>
+        )}
 
         {scheduled.length > 0 && (
           <section className="space-y-2.5">
@@ -225,8 +284,16 @@ export const OrdersPage: React.FC<{
                       {o.status === "DELIVERED" ? "✓ DELIVERED" : o.status}
                     </span>
                     <div className="absolute bottom-2 left-3 right-3">
-                      <div className="truncate text-sm font-extrabold text-white drop-shadow">
-                        {o.restaurantName}
+                      <div className="flex items-center gap-1.5">
+                        <span className="truncate text-sm font-extrabold text-white drop-shadow">
+                          {o.restaurantName}
+                        </span>
+                        {o.isIncognito && (
+                          <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-indigo-600/90 px-2 py-0.5 text-[9px] font-bold text-white">
+                            <GenieMascot mood="spy" size={16} />
+                            Incognito
+                          </span>
+                        )}
                       </div>
                       <div className="font-mono text-[9.5px] text-white/75">{o.orderId}</div>
                     </div>
@@ -263,6 +330,11 @@ export const OrdersPage: React.FC<{
                         </button>
                       </div>
                     </div>
+                    {o.status === "DELIVERED" && (
+                      <div className="mt-3">
+                        <OrderReviewBox orderId={o.orderId} restaurantName={o.restaurantName} compact />
+                      </div>
+                    )}
                   </div>
                 </div>
               ))}

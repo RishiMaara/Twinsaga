@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   CalendarClock,
+  Check,
   ChevronDown,
   ChevronRight,
   Clock,
@@ -17,17 +18,17 @@ import {
   Minus,
   Moon,
   Plus,
+  Search,
   Send,
   ShieldAlert,
   ShieldCheck,
   ShoppingBag,
   Sparkles,
+  Star,
   Sun,
   Trash2,
   User,
   Users,
-  Volume2,
-  VolumeX,
   Wrench,
   X,
 } from "lucide-react";
@@ -51,7 +52,7 @@ import { OrdersPage } from "./components/OrdersPage";
 import { ArchitecturePage } from "./components/ArchitecturePage";
 import { SupportPage, clearSupportCache } from "./components/SupportPage";
 import { FoodImage, getRestaurantImageUrl } from "./lib/foodImages";
-import { isSfxEnabled, playSound, setSfxEnabled } from "./lib/sounds";
+import { playSound, setSfxEnabled } from "./lib/sounds";
 import { CharacterAvatar, getUserAvatarId, onUserAvatarChange, resolveAvatar } from "./lib/avatars";
 import {
   GenieMascot,
@@ -60,6 +61,7 @@ import {
   pickVariedLine,
   triggerGenieReaction,
 } from "./components/GenieMascot";
+import { DEMO_TOUR_STEPS, GenieDemoTour } from "./components/GenieDemoTour";
 import {
   VOICE_TONES,
   VoiceControl,
@@ -225,16 +227,6 @@ export default function App() {
       return "light";
     }
   });
-  const [sfxOn, setSfxOn] = useState<boolean>(() => isSfxEnabled());
-
-  const toggleSfx = () => {
-    setSfxOn((prev) => {
-      const next = !prev;
-      setSfxEnabled(next);
-      if (next) playSound("toggle_on");
-      return next;
-    });
-  };
   const [userAvatarId, setUserAvatarIdState] = useState<string>("adventurer");
 
   useEffect(() => {
@@ -282,6 +274,7 @@ export default function App() {
   const voices = useBrowserVoices();
   const voicesRef = useRef<SpeechSynthesisVoice[]>(voices);
   const [showScheduleBox, setShowScheduleBox] = useState(false);
+  const [incognitoMode, setIncognitoMode] = useState(false);
   const [scheduleWhen, setScheduleWhen] = useState(() => {
     const d = new Date(Date.now() + 60 * 60 * 1000);
     return new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
@@ -324,9 +317,26 @@ export default function App() {
   };
 
   const [showGroupModal, setShowGroupModal] = useState(false);
+
+  useEffect(() => {
+    if (!showGroupModal && !cartDrawerOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        setShowGroupModal(false);
+        setCartDrawerOpen(false);
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [showGroupModal, cartDrawerOpen]);
+  const [demoTourOpen, setDemoTourOpen] = useState(false);
+  const [demoTourStep, setDemoTourStep] = useState(0);
   const [exploreTargetRestId, setExploreTargetRestId] = useState<string | null>(null);
   const [addingDishId, setAddingDishId] = useState<string | null>(null);
-  const [groupRestList, setGroupRestList] = useState<Array<{ id: string; name: string; area: string }>>([]);
+  const [groupRestList, setGroupRestList] = useState<
+    Array<{ id: string; name: string; area: string; rating?: number; etaMin?: number; cuisineTags?: string[] }>
+  >([]);
+  const [groupRestSearch, setGroupRestSearch] = useState("");
   const [groupTitle, setGroupTitle] = useState("Friday Team Lunch");
   const [groupRestId, setGroupRestId] = useState("");
 
@@ -607,7 +617,7 @@ export default function App() {
     navigate("chat");
   };
 
-  const bootstrapSession = async (u: UserProfile) => {
+  const bootstrapSession = async (u: UserProfile, startDemoTour = false) => {
     setUser(u);
     // Warm Explore catalog immediately so even the very first click opens in 0ms!
     prefetchExploreCatalog(u);
@@ -615,7 +625,128 @@ export default function App() {
     setConvId(null);
     setMessages([]);
     setPendingCfm({ id: null, requiresHV: false, total: null });
+    if (startDemoTour) {
+      const item = NAV_ITEMS.find((n) => n.key === "chat");
+      if (item) window.history.pushState({}, "", item.path);
+      setPage("chat");
+      setDemoTourStep(0);
+      setDemoTourOpen(true);
+    }
   };
+
+  const handleTourStepChange = (nextIndex: number) => {
+    const clamped = Math.max(0, Math.min(DEMO_TOUR_STEPS.length - 1, nextIndex));
+    setDemoTourStep(clamped);
+    const targetPage = DEMO_TOUR_STEPS[clamped].page;
+    const item = NAV_ITEMS.find((n) => n.key === targetPage);
+    if (item) window.history.pushState({}, "", item.path);
+    setPage(targetPage);
+  };
+
+  const handleCloseTour = (finished: boolean) => {
+    setDemoTourOpen(false);
+    setDemoTourStep(0);
+    if (finished) {
+      const item = NAV_ITEMS.find((n) => n.key === "chat");
+      if (item) window.history.pushState({}, "", item.path);
+      setPage("chat");
+      triggerGenieReaction("Tour complete! Try asking me for something spicy or hit a demo chip!", "celebrate", undefined, true);
+    } else {
+      triggerGenieReaction("Tour skipped — click Take Quick Tour anytime!", "greeting", undefined, true);
+    }
+  };
+
+  const seenScheduledRef = useRef<Map<string, string>>(new Map());
+  const notifiedScheduledOrdersRef = useRef<Set<string>>(new Set());
+  const hasSeededOrdersRef = useRef<boolean>(false);
+  const prevOrderIdsRef = useRef<Set<string>>(new Set());
+
+  // Global scheduled-order watcher: auto-triggers server dispatch every 15s on ANY page
+  // and immediately pops a celebratory Genie notification when a scheduled order places!
+  useEffect(() => {
+    if (!user) {
+      seenScheduledRef.current.clear();
+      notifiedScheduledOrdersRef.current.clear();
+      hasSeededOrdersRef.current = false;
+      prevOrderIdsRef.current.clear();
+      return;
+    }
+    let cancelled = false;
+    const pollSchedules = async () => {
+      try {
+        const [schRes, ordRes] = await Promise.all([
+          api.getScheduledOrders(),
+          api.getOrders(),
+        ]);
+        if (cancelled) return;
+        const activeIds = new Set(schRes.scheduled.map((s) => s.id));
+        const prevMap = seenScheduledRef.current;
+
+        let newOrdersFound = false;
+        for (const o of ordRes.orders) {
+          if (!prevOrderIdsRef.current.has(o.orderId)) {
+            newOrdersFound = true;
+            if (
+              hasSeededOrdersRef.current &&
+              o.status === "PLACED" &&
+              Date.now() - new Date(o.placedAt ?? 0).getTime() < 5 * 60_000 &&
+              !notifiedScheduledOrdersRef.current.has(o.orderId)
+            ) {
+              const matchedSch = Array.from(prevMap.entries()).find(
+                ([id, name]) => !activeIds.has(id) && name === o.restaurantName
+              );
+              if (matchedSch) {
+                notifiedScheduledOrdersRef.current.add(o.orderId);
+                triggerGenieReaction(
+                  `Scheduled order placed! ${o.restaurantName} is now cooking & live in Orders!`,
+                  "celebrate",
+                  "order"
+                );
+              }
+            }
+          }
+        }
+
+        // Also handle orders that auto-dispatched right at page load while user was away!
+        if (!hasSeededOrdersRef.current) {
+          for (const o of ordRes.orders) {
+            if (
+              o.status === "PLACED" &&
+              Date.now() - new Date(o.placedAt ?? 0).getTime() < 2 * 60_000 &&
+              !notifiedScheduledOrdersRef.current.has(o.orderId)
+            ) {
+              notifiedScheduledOrdersRef.current.add(o.orderId);
+              triggerGenieReaction(
+                `Scheduled order placed! ${o.restaurantName} is now live in your Orders!`,
+                "celebrate",
+                "order"
+              );
+            }
+          }
+        }
+
+        prevOrderIdsRef.current = new Set(ordRes.orders.map((o) => o.orderId));
+        hasSeededOrdersRef.current = true;
+        const nextMap = new Map<string, string>();
+        for (const s of schRes.scheduled) nextMap.set(s.id, s.restaurantName);
+        seenScheduledRef.current = nextMap;
+
+        if (newOrdersFound || ordRes.orders.some((o) => o.status !== "DELIVERED" && o.status !== "CANCELLED")) {
+          setOrders(ordRes.orders);
+        }
+      } catch {
+        // ignore transient poll error
+      }
+    };
+
+    void pollSchedules();
+    const timer = window.setInterval(() => void pollSchedules(), 15_000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [user?.id]);
 
   useEffect(() => {
     const token = getStoredToken();
@@ -649,6 +780,11 @@ export default function App() {
   };
 
   useEffect(() => {
+    // Keep default UI button sound effects ALWAYS ON (Voice button toggles spoken TTS replies only!)
+    setSfxEnabled(true);
+  }, []);
+
+  useEffect(() => {
     voicePrefsRef.current = voicePrefs;
     saveVoicePrefs(voicePrefs);
     if (!voicePrefs.enabled) stopSpeaking();
@@ -670,12 +806,14 @@ export default function App() {
   };
 
   const toggleVoiceMain = () => {
-    // Always cut active audio immediately when clicking while speaking or turning off!
+    // Voice pill toggles spoken TTS replies ON/OFF (and immediately cuts active speech when turned off).
+    // Default button click sound effects remain ON so every click still sounds crisp!
     if (isSpeaking || voicePrefsRef.current.enabled) {
       stopSpeaking();
       updateVoicePrefs({ ...voicePrefsRef.current, enabled: false });
     } else {
       updateVoicePrefs({ ...voicePrefsRef.current, enabled: true });
+      playSound("toggle_on");
     }
   };
 
@@ -711,6 +849,38 @@ export default function App() {
   ) => {
     const trimmed = text.trim();
     if (!trimmed || !user || sending) return;
+
+    // Handle pure Incognito toggle commands directly so Genie flips the real header switch instead of guessing a food order!
+    const incToggle = trimmed.match(/^(?:please\s+)?(turn\s+on|enable|activate|start|turn\s+off|disable|deactivate|stop|exit)\s+(?:the\s+)?(?:ai\s+)?incognito(?:\s+mode)?[.!?\s]*$/i);
+    if (incToggle) {
+      const turnOn = /^(turn\s+on|enable|activate|start)/i.test(incToggle[1]);
+      setIncognitoMode(turnOn);
+      setInput("");
+      playSound(turnOn ? "toggle_on" : "toggle_off");
+      triggerGenieReaction(
+        turnOn
+          ? "AI Incognito ON — future orders stay private & won't train your usuals!"
+          : "AI Incognito OFF — normal preference memory resumed.",
+        turnOn ? "spy" : "greeting",
+        undefined,
+        true
+      );
+      setMessages((prev) => [
+        ...prev,
+        { id: `u_${Date.now()}`, role: "user", content: trimmed, toolTraces: [], cards: [] },
+        {
+          id: `a_${Date.now() + 1}`,
+          role: "assistant",
+          content: turnOn
+            ? "**AI Incognito Mode is now ON.** Orders you place while the Spy Genie badge glows in the top bar stay excluded from Genie's preference memory and auto-hide from history after 3 hours."
+            : "**AI Incognito Mode is now OFF.** Normal order history and personalized recommendations are active again.",
+          toolTraces: [],
+          cards: [],
+        },
+      ]);
+      return;
+    }
+
     navigate("chat");
     setSending(true);
     setInput("");
@@ -741,7 +911,7 @@ export default function App() {
     ]);
 
     try {
-      await streamGenieMessage(activeConvId, { message: trimmed, uiAction: uiAction ?? null }, (ev, data) => {
+      await streamGenieMessage(activeConvId, { message: trimmed, uiAction: uiAction ?? null, incognito: incognitoMode }, (ev, data) => {
         if (ev === "tool_start") {
           const toolName = String((data as { tool?: string }).tool ?? "");
           if (!toolName) return;
@@ -937,6 +1107,7 @@ export default function App() {
 
   const openGroupModal = async () => {
     if (!user) return;
+    setGroupRestSearch("");
     // Open modal immediately using cached restaurants — zero frozen button click!
     const cached = getCachedExploreRestaurants(user);
     if (cached.length > 0) {
@@ -976,6 +1147,8 @@ export default function App() {
     setContextSug(null);
     setPendingCfm({ id: null, requiresHV: false, total: null });
     setMessages([]);
+    setDemoTourOpen(false);
+    setDemoTourStep(0);
   };
 
   if (groupRouteCode) {
@@ -1009,7 +1182,7 @@ export default function App() {
   }
 
   if (!user) {
-    return <AuthView onAuthenticated={(u) => void bootstrapSession(u)} />;
+    return <AuthView onAuthenticated={(u, isQuickDemo) => void bootstrapSession(u, isQuickDemo)} />;
   }
 
   const cartCount = cart?.items.reduce((s, i) => s + i.quantity, 0) ?? 0;
@@ -1358,6 +1531,7 @@ export default function App() {
             return (
               <button
                 key={item.key}
+                data-tour={`nav-${item.key}`}
                 onClick={() => navigate(item.key)}
                 className={`group/nav relative flex w-full items-center justify-between overflow-hidden rounded-xl px-3 py-2.5 text-xs font-bold transition-all duration-200 ease-out active:scale-[0.97] ${
                   active
@@ -1388,6 +1562,7 @@ export default function App() {
 
           <div className="pt-3 mt-3 border-t border-stone-100">
             <button
+              data-tour="group-btn"
               onClick={openGroupModal}
               className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-semibold text-orange-700 bg-orange-50 hover:bg-orange-100 transition"
             >
@@ -1565,8 +1740,21 @@ export default function App() {
               <span className="flex h-4 w-4 shrink-0 items-center justify-center rounded-full bg-orange-500/15">
                 <MapPin className="h-3 w-3 text-orange-600 transition-transform duration-300 group-hover/loc:-translate-y-0.5 group-hover/loc:scale-110" />
               </span>
-              <span className="truncate max-w-[180px] sm:max-w-xs">{user.addressText}</span>
+              <span className="truncate max-w-[160px] sm:max-w-xs">{user.addressText}</span>
               <ChevronRight className="h-3 w-3 shrink-0 text-stone-400 transition-transform duration-200 group-hover/loc:translate-x-0.5 group-hover/loc:text-orange-500" />
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                playSound("toggle_on");
+                handleTourStepChange(0);
+                setDemoTourOpen(true);
+              }}
+              title="Start Genie's guided button-by-button demo tour"
+              className="tour-launch-btn inline-flex shrink-0 items-center gap-1.5 rounded-full border border-orange-300/90 px-3 py-1.5 text-xs font-extrabold text-orange-700 shadow-sm transition hover:scale-[1.03] hover:shadow-md active:scale-95"
+            >
+              <Sparkles className="tour-launch-icon h-3.5 w-3.5 text-orange-500" />
+              <span className="hidden sm:inline">Tour</span>
             </button>
           </div>
 
@@ -1582,15 +1770,7 @@ export default function App() {
             )}
             <button
               type="button"
-              onClick={toggleSfx}
-              title={sfxOn ? "Mute UI sounds" : "Enable UI sounds"}
-              aria-label={sfxOn ? "Mute UI sounds" : "Enable UI sounds"}
-              className="inline-flex h-8 w-8 items-center justify-center rounded-xl border border-stone-200 bg-white text-stone-600 transition hover:bg-stone-50 hover:text-orange-600"
-            >
-              {sfxOn ? <Volume2 className="h-4 w-4 text-orange-500" /> : <VolumeX className="h-4 w-4 text-stone-400" />}
-            </button>
-            <button
-              type="button"
+              data-tour="theme-btn"
               onClick={toggleTheme}
               title={theme === "dark" ? "Switch to light theme (Sun rise)" : "Switch to dark theme (Moon rise)"}
               aria-label={theme === "dark" ? "Switch to light theme" : "Switch to dark theme"}
@@ -1632,16 +1812,52 @@ export default function App() {
                 )}
               </span>
             </button>
-            <VoiceControl
-              prefs={voicePrefs}
-              isSpeaking={isSpeaking}
-              voices={voices}
-              onToggleMain={toggleVoiceMain}
-              onChangePrefs={updateVoicePrefs}
-              onPreview={(p) => speakText(VOICE_TONES[p.tone].sample, p, true)}
-              onStop={stopSpeaking}
-            />
+            <div data-tour="voice-btn" className="shrink-0">
+              <VoiceControl
+                prefs={voicePrefs}
+                isSpeaking={isSpeaking}
+                voices={voices}
+                onToggleMain={toggleVoiceMain}
+                onChangePrefs={updateVoicePrefs}
+                onPreview={(p) => speakText(VOICE_TONES[p.tone].sample, p, true)}
+                onStop={stopSpeaking}
+              />
+            </div>
             <button
+              type="button"
+              role="switch"
+              aria-checked={incognitoMode}
+              onClick={() => {
+                const next = !incognitoMode;
+                setIncognitoMode(next);
+                playSound(next ? "toggle_on" : "toggle_off");
+                triggerGenieReaction(
+                  next
+                    ? "AI Incognito ON — private orders won't train your usuals!"
+                    : "AI Incognito OFF — normal preference memory active.",
+                  next ? "spy" : "greeting",
+                  undefined,
+                  true
+                );
+              }}
+              title={
+                incognitoMode
+                  ? "AI Incognito ON — click to turn off"
+                  : "AI Incognito Mode — keep order private from memory"
+              }
+              className={`inline-flex shrink-0 items-center gap-1.5 rounded-full border py-1 pl-1.5 pr-2.5 text-[11px] font-extrabold transition-all active:scale-95 ${
+                incognitoMode
+                  ? "incognito-pill-on border-indigo-400 bg-indigo-950 text-indigo-100"
+                  : "border-stone-200 bg-white text-stone-600 hover:border-indigo-300 hover:bg-indigo-50/50"
+              }`}
+            >
+              <span className={`flex items-center transition-transform duration-300 ${incognitoMode ? "scale-110" : "opacity-85"}`}>
+                <GenieMascot mood="spy" size={24} />
+              </span>
+              <span className="hidden lg:inline">{incognitoMode ? "Incognito ON" : "Incognito"}</span>
+            </button>
+            <button
+              data-tour="bag-btn"
               onClick={() => setCartDrawerOpen(true)}
               className={`relative inline-flex items-center gap-1.5 rounded-xl bg-stone-900 px-3 py-1.5 text-xs font-bold text-white transition hover:bg-orange-600 ${
                 page === "chat" || page === "explore" ? "2xl:hidden" : ""
@@ -1757,7 +1973,7 @@ export default function App() {
                         </button>
                       )}
 
-                      <div className="mt-6 space-y-2">
+                      <div data-tour="demo-chips" className="mt-6 space-y-2">
                         <div className="text-center text-[10px] font-bold uppercase tracking-wider text-stone-400">
                           Evaluator Guardrail Demos
                         </div>
@@ -2057,6 +2273,7 @@ export default function App() {
             {/* Sleek Animated Composer */}
             <div className="shrink-0 border-t border-stone-200/70 bg-white/95 px-4 py-3 backdrop-blur md:px-8">
               <form
+                data-tour="chat-input"
                 onSubmit={(e) => {
                   e.preventDefault();
                   void sendMessage(input);
@@ -2109,7 +2326,7 @@ export default function App() {
 
       {/* ── Desktop Docked Right Cart (only on wide 2xl shopping views so middle column never squeezes) ─ */}
       {(page === "chat" || page === "explore") && (
-        <aside className="hidden w-[300px] shrink-0 border-l border-stone-200/80 bg-white 2xl:flex 2xl:flex-col">
+        <aside data-tour="bag-panel" className="hidden w-[300px] shrink-0 border-l border-stone-200/80 bg-white 2xl:flex 2xl:flex-col">
           {cartPanelBody}
         </aside>
       )}
@@ -2117,7 +2334,7 @@ export default function App() {
       {/* ── Slide-Over Cart Drawer (all non-2xl widths & non-shopping views) ─ */}
       {cartDrawerOpen && (
         <div
-          className={`fixed inset-0 z-[80] flex justify-end bg-black/35 backdrop-blur-xs ${
+          className={`fixed inset-0 z-[105] flex justify-end bg-black/40 backdrop-blur-xs ${
             page === "chat" || page === "explore" ? "2xl:hidden" : ""
           }`}
           onClick={() => setCartDrawerOpen(false)}
@@ -2139,8 +2356,9 @@ export default function App() {
           return (
             <button
               key={item.key}
+              data-tour={`nav-${item.key}`}
               onClick={() => navigate(item.key)}
-              className={`flex flex-col items-center gap-0.5 px-2 py-1 text-[10px] font-bold ${
+              className={`flex flex-col items-center gap-0.5 rounded-xl px-2 py-1 text-[10px] font-bold ${
                 active ? "text-orange-600" : "text-stone-400"
               }`}
             >
@@ -2153,8 +2371,17 @@ export default function App() {
 
       {/* ── Create Group Order Modal ─────────────────────────────────────── */}
       {showGroupModal && (
-        <div className="fixed inset-0 z-[80] flex items-center justify-center bg-black/40 p-4 backdrop-blur-sm">
-          <div className="w-full max-w-md rounded-2xl bg-white p-6 shadow-2xl">
+        <div
+          className="fixed inset-0 z-[110] flex items-center justify-center bg-black/50 p-4 backdrop-blur-sm"
+          onClick={() => setShowGroupModal(false)}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label="Start a Group Order"
+            className="max-h-[90dvh] w-full max-w-md overflow-y-auto rounded-2xl bg-white p-6 shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
             <div className="mb-3 flex items-center justify-between">
               <h3 className="text-lg font-extrabold text-stone-900">Start a Group Order</h3>
               <button onClick={() => setShowGroupModal(false)} className="text-stone-400 hover:text-stone-700">
@@ -2168,20 +2395,81 @@ export default function App() {
               <input
                 value={groupTitle}
                 onChange={(e) => setGroupTitle(e.target.value)}
-                placeholder="Room title"
-                className="w-full rounded-xl border border-stone-200 px-3 py-2 text-sm outline-none focus:border-orange-500"
+                placeholder="Room title (e.g. Friday Team Lunch)"
+                className="h-10 w-full rounded-xl border border-stone-200 bg-stone-50/70 px-3 text-sm font-semibold outline-none transition focus:border-orange-500 focus:bg-white"
               />
-              <select
-                value={groupRestId}
-                onChange={(e) => setGroupRestId(e.target.value)}
-                className="w-full rounded-xl border border-stone-200 px-3 py-2 text-sm outline-none focus:border-orange-500"
-              >
-                {groupRestList.map((r) => (
-                  <option key={r.id} value={r.id}>
-                    {r.name} — {r.area}
-                  </option>
-                ))}
-              </select>
+              <div className="space-y-2">
+                <div className="flex items-center justify-between text-[11px] font-bold text-stone-500">
+                  <span>Pick a restaurant</span>
+                  <span>{groupRestList.length} kitchens</span>
+                </div>
+                <div className="relative">
+                  <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-stone-400" />
+                  <input
+                    value={groupRestSearch}
+                    onChange={(e) => setGroupRestSearch(e.target.value)}
+                    placeholder="Filter kitchens or areas..."
+                    className="h-9 w-full rounded-xl border border-stone-200 bg-stone-50/70 pl-8 pr-3 text-xs outline-none transition focus:border-orange-500 focus:bg-white"
+                  />
+                </div>
+                <div className="max-h-56 space-y-1.5 overflow-y-auto pr-1">
+                  {groupRestList
+                    .filter((r) => {
+                      const q = groupRestSearch.trim().toLowerCase();
+                      if (!q) return true;
+                      return `${r.name} ${r.area} ${(r.cuisineTags ?? []).join(" ")}`.toLowerCase().includes(q);
+                    })
+                    .map((r, idx) => {
+                      const selected = r.id === groupRestId;
+                      return (
+                        <button
+                          key={r.id}
+                          type="button"
+                          style={{ animationDelay: `${Math.min(idx * 25, 220)}ms` }}
+                          onClick={() => {
+                            setGroupRestId(r.id);
+                            playSound("select");
+                          }}
+                          className={`sort-card-anim group/gr flex w-full items-center gap-2.5 rounded-2xl border p-2 text-left transition active:scale-[0.985] ${
+                            selected
+                              ? "border-orange-500 bg-orange-50/90 shadow-sm ring-1 ring-orange-400/50"
+                              : "border-stone-200/80 bg-white hover:-translate-y-0.5 hover:border-orange-300 hover:shadow-sm"
+                          }`}
+                        >
+                          <div className="h-11 w-14 shrink-0 overflow-hidden rounded-xl">
+                            <FoodImage
+                              src={getRestaurantImageUrl(r.name, r.cuisineTags, r.id)}
+                              alt={r.name}
+                              className="h-full w-full transition-transform duration-300 group-hover/gr:scale-110"
+                            />
+                          </div>
+                          <div className="min-w-0 flex-1">
+                            <div className="truncate text-xs font-extrabold text-stone-900">{r.name}</div>
+                            <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[10px] text-stone-500">
+                              <span className="truncate">{r.area}</span>
+                              {r.rating != null && (
+                                <span className="inline-flex items-center gap-0.5 rounded bg-emerald-50 px-1.5 py-0.5 font-bold text-emerald-700">
+                                  <Star className="h-2.5 w-2.5 fill-emerald-600 text-emerald-600" />
+                                  {r.rating}
+                                </span>
+                              )}
+                              {r.etaMin != null && <span>• {r.etaMin}m</span>}
+                            </div>
+                          </div>
+                          <span
+                            className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-full border transition ${
+                              selected
+                                ? "scale-105 border-orange-500 bg-orange-500 text-white shadow-sm"
+                                : "border-stone-200 bg-stone-50 text-transparent group-hover/gr:border-orange-300"
+                            }`}
+                          >
+                            <Check className="h-3.5 w-3.5" />
+                          </span>
+                        </button>
+                      );
+                    })}
+                </div>
+              </div>
               <button
                 onClick={() => void handleCreateGroup()}
                 className="w-full rounded-xl bg-orange-600 py-2.5 text-sm font-bold text-white hover:bg-orange-700"
@@ -2192,6 +2480,13 @@ export default function App() {
           </div>
         </div>
       )}
+
+      <GenieDemoTour
+        open={demoTourOpen}
+        stepIndex={demoTourStep}
+        onStepChange={handleTourStepChange}
+        onClose={handleCloseTour}
+      />
 
       <GenieReactionToast />
     </div>

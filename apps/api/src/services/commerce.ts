@@ -199,7 +199,10 @@ function normalizeFoodQuery(raw: string): string {
     .replace(/\bgulab\s+gamun\b/g, "gulab jamun")
     .replace(/\bbriy?a?ni\b|\bbiriyani\b/g, "biryani")
     .replace(/\brasa?mali\b/g, "rasmalai")
-    .replace(/\bpanneer\b/g, "paneer");
+    .replace(/\bpanneer\b/g, "paneer")
+    .replace(/\bidl(?:y|ies|ee)\b/g, "idli")
+    .replace(/\bdhosa\b/g, "dosa")
+    .replace(/\bwada\b/g, "vada");
 }
 
 export async function searchRestaurants(
@@ -1144,7 +1147,7 @@ export async function previewOrder(user: UserProfile) {
 
 export async function placeOrder(
   user: UserProfile,
-  params: { confirmationId: string; confirmHighValue?: boolean }
+  params: { confirmationId: string; confirmHighValue?: boolean; incognito?: boolean }
 ) {
   const confirmationId = (params.confirmationId ?? "").trim();
   if (!confirmationId) {
@@ -1341,6 +1344,7 @@ export async function placeOrder(
         etaMin: eta.etaMin,
         distanceKm: eta.distanceKm,
         deliveryAddress: user.addressText,
+        isIncognito: Boolean(params.incognito),
         placedAt: now,
         updatedAt: now,
       })
@@ -1607,7 +1611,16 @@ export async function getOrderHistory(user: UserProfile, limit = 15) {
     itemsByOrder.set(item.orderId, bucket);
   }
 
-  return rows.map((order) => {
+  const threeHoursAgoMs = Date.now() - 3 * 60 * 60 * 1000;
+  // AI Incognito orders remain visible while active or within 3h for support, then auto-hide from /orders history!
+  const visibleRows = rows.filter((o) => {
+    if (!o.isIncognito) return true;
+    const st = syncedStatuses.get(o.id) ?? o.status;
+    if (st !== "DELIVERED" && st !== "CANCELLED") return true;
+    return o.placedAt.getTime() >= threeHoursAgoMs;
+  });
+
+  return visibleRows.map((order) => {
     const items = itemsByOrder.get(order.id) ?? [];
     return {
       orderId: order.id,
@@ -1616,6 +1629,7 @@ export async function getOrderHistory(user: UserProfile, limit = 15) {
       status: (syncedStatuses.get(order.id) ?? order.status) as OrderStatus,
       totalInr: order.totalInr,
       etaMin: order.etaMin,
+      isIncognito: Boolean(order.isIncognito),
       placedAt: order.placedAt.toISOString(),
       items: items.map((i) => ({
         dishId: i.dishId,
@@ -1628,10 +1642,10 @@ export async function getOrderHistory(user: UserProfile, limit = 15) {
   });
 }
 
-/** G2 — Preference memory derived from past orders */
+/** G2 — Preference memory derived from past orders (STRICTLY excludes AI Incognito orders!) */
 export async function getUserPreferenceMemory(user: UserProfile) {
   const history = await getOrderHistory(user, 20);
-  const completed = history.filter((o) => o.status !== "CANCELLED");
+  const completed = history.filter((o) => o.status !== "CANCELLED" && !o.isIncognito);
   if (completed.length === 0) {
     return {
       orderCount: 0,

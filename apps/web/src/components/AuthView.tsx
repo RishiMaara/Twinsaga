@@ -6,7 +6,7 @@ import type { UserProfile } from "../types";
 const CITIES = ["Bengaluru", "Mumbai", "Delhi", "Hyderabad", "Chennai", "Pune"];
 const COMMON_ALLERGENS = ["peanut", "tree_nut", "dairy", "gluten", "egg", "soy", "shellfish", "fish", "sesame"];
 
-export const AuthView: React.FC<{ onAuthenticated: (user: UserProfile) => void }> = ({ onAuthenticated }) => {
+export const AuthView: React.FC<{ onAuthenticated: (user: UserProfile, isQuickDemo?: boolean) => void }> = ({ onAuthenticated }) => {
   const [mode, setMode] = useState<"login" | "signup">("login");
   const [email, setEmail] = useState("demo@twiggy.app");
   const [password, setPassword] = useState("twiggy123");
@@ -56,7 +56,7 @@ export const AuthView: React.FC<{ onAuthenticated: (user: UserProfile) => void }
     try {
       const res = await api.login("demo@twiggy.app", "twiggy123");
       setStoredToken(res.token);
-      onAuthenticated(res.user);
+      onAuthenticated(res.user, true);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Demo login failed");
     } finally {
@@ -65,7 +65,7 @@ export const AuthView: React.FC<{ onAuthenticated: (user: UserProfile) => void }
   };
 
   return (
-    <div className="min-h-screen bg-[#FBF8F3] px-4 py-10 flex items-center justify-center">
+    <div className="auth-shell min-h-screen bg-[#FBF8F3] px-4 py-10 flex items-center justify-center transition-colors duration-300">
       <div className="grid w-full max-w-5xl overflow-hidden rounded-3xl border border-stone-200/80 bg-white shadow-xl md:grid-cols-5">
         {/* Left brand showcase */}
         <div className="relative flex flex-col justify-between bg-gradient-to-br from-[#1C1917] via-[#292524] to-[#431407] p-8 text-white md:col-span-2">
@@ -133,7 +133,8 @@ export const AuthView: React.FC<{ onAuthenticated: (user: UserProfile) => void }
               type="button"
               onClick={handleDemoQuick}
               disabled={busy}
-              className="rounded-xl border border-twiggy-100 bg-twiggy-50 px-3 py-1.5 text-xs font-bold text-twiggy-700 hover:bg-twiggy-100"
+              title="Sign in to demo account & launch Genie's guided tour"
+              className="rounded-xl border border-twiggy-100 bg-twiggy-50 px-3 py-1.5 text-xs font-bold text-twiggy-700 transition hover:bg-twiggy-100 active:scale-95"
             >
               Quick Demo →
             </button>

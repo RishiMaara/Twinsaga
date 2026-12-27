@@ -280,6 +280,25 @@ CREATE TABLE IF NOT EXISTS scheduled_orders (
   created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS scheduled_orders_user_idx ON scheduled_orders(user_id);
+
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS is_incognito BOOLEAN NOT NULL DEFAULT FALSE;
+
+CREATE TABLE IF NOT EXISTS table_bookings (
+  id TEXT PRIMARY KEY,
+  booking_code TEXT NOT NULL UNIQUE,
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  restaurant_id TEXT NOT NULL REFERENCES restaurants(id),
+  restaurant_name TEXT NOT NULL,
+  city TEXT NOT NULL,
+  party_size INTEGER NOT NULL,
+  booking_date TEXT NOT NULL,
+  time_slot TEXT NOT NULL,
+  discount_label TEXT NOT NULL DEFAULT '20% Off Bill Pass',
+  status TEXT NOT NULL DEFAULT 'CONFIRMED',
+  special_note TEXT,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS table_bookings_user_idx ON table_bookings(user_id);
 `;
 
 export function getDbMode() {

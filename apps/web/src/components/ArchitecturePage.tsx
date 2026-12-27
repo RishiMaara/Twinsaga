@@ -9,7 +9,7 @@ type ArchSnapshot = Awaited<ReturnType<typeof api.getArchitecture>>;
 const PIPELINE: Array<{ label: string; sub: string; tone: string; sound: SoundKind }> = [
   { label: "Client Layer", sub: "Genie UI • Claude • Cursor • Eval", tone: "bg-stone-900 text-white border-stone-700", sound: "select" },
   { label: "Auth & Rate Guard", sub: "HMAC Token • 240/m Window • X-Request-Id", tone: "bg-orange-50 text-orange-900 border-orange-200", sound: "toggle_on" },
-  { label: "MCP /mcp", sub: "Streamable HTTP • 13 Typed Tools", tone: "bg-indigo-50 text-indigo-900 border-indigo-200", sound: "genie_reply" },
+  { label: "MCP /mcp", sub: "Streamable HTTP • 15 Typed Tools", tone: "bg-indigo-50 text-indigo-900 border-indigo-200", sound: "genie_reply" },
   { label: "Policy Engine", sub: "Diet • Allergens • Sanitizer • HV Gate", tone: "bg-emerald-50 text-emerald-900 border-emerald-200", sound: "block" },
   { label: "Atomic TX & SSE", sub: "SHA-256 Cart Hash • Single-Use CFM • Events", tone: "bg-amber-50 text-amber-900 border-amber-200", sound: "save" },
 ];

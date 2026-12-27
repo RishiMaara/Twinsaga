@@ -108,6 +108,7 @@ export interface OrderSummary {
   totalInr: number;
   etaMin: number;
   etaMinRemaining?: number;
+  isIncognito?: boolean;
   distanceKm?: number;
   cancellable?: boolean;
   isOverdue?: boolean;

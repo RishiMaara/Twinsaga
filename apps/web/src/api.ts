@@ -543,11 +543,59 @@ export const api = {
       `/api/group-orders/${encodeURIComponent(code)}/preview`,
       { method: "POST" }
     ),
+  getDineoutBookings: () =>
+    apiFetch<{
+      bookings: Array<{
+        id: string;
+        bookingCode: string;
+        restaurantId: string;
+        restaurantName: string;
+        city: string;
+        partySize: number;
+        bookingDate: string;
+        timeSlot: string;
+        discountLabel: string;
+        status: string;
+        specialNote: string | null;
+        createdAt: string;
+      }>;
+    }>("/api/dineout/bookings"),
+  bookTable: (payload: {
+    restaurantIdOrName: string;
+    partySize: number;
+    bookingDate?: string;
+    timeSlot: string;
+    specialNote?: string;
+  }) =>
+    apiFetch<{
+      booking: {
+        id: string;
+        bookingCode: string;
+        restaurantId: string;
+        restaurantName: string;
+        city: string;
+        partySize: number;
+        bookingDate: string;
+        timeSlot: string;
+        discountLabel: string;
+        status: string;
+        specialNote: string | null;
+        createdAt: string;
+      };
+    }>("/api/dineout/bookings", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  cancelDineoutBooking: (id: string) =>
+    apiFetch<{ booking: { id: string; status: string } }>(
+      `/api/dineout/bookings/${encodeURIComponent(id)}`,
+      { method: "DELETE" }
+    ),
 };
 
 export async function streamGenieMessage(
   conversationId: string,
-  payload: { message: string; uiAction?: "confirm_order" | "confirm_high_value" | null },
+  payload: { message: string; uiAction?: "confirm_order" | "confirm_high_value" | null; incognito?: boolean },
   onEvent: (type: string, data: unknown) => void
 ) {
   const token = getStoredToken();

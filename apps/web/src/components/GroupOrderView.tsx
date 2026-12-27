@@ -7,6 +7,56 @@ import { GenieMascot, triggerGenieReaction, type GenieMood } from "./GenieMascot
 import { playAvatarSound, playDietSound, playSound } from "../lib/sounds";
 import { RichText } from "./RichText";
 
+const DIET_THEME_META: Record<string, { label: string; badgeClass: string; activePill: string; dot: string; mood: GenieMood }> = {
+  veg: {
+    label: "🌿 Banana-Leaf Theme",
+    badgeClass: "bg-emerald-600/90 text-white border-emerald-400/50",
+    activePill: "border-emerald-500 bg-gradient-to-r from-emerald-500 to-green-600 text-white shadow-md shadow-emerald-500/30",
+    dot: "bg-emerald-500",
+    mood: "delicious",
+  },
+  jain: {
+    label: "🪷 Pure Sattvik Theme",
+    badgeClass: "bg-teal-600/90 text-white border-teal-400/50",
+    activePill: "border-teal-500 bg-gradient-to-r from-teal-500 to-emerald-500 text-white shadow-md shadow-teal-500/30",
+    dot: "bg-teal-500",
+    mood: "shield",
+  },
+  eggetarian: {
+    label: "🍳 Golden Sunrise Theme",
+    badgeClass: "bg-amber-600/90 text-white border-amber-400/50",
+    activePill: "border-amber-500 bg-gradient-to-r from-amber-500 to-orange-500 text-white shadow-md shadow-amber-500/30",
+    dot: "bg-amber-500",
+    mood: "greeting",
+  },
+  nonveg: {
+    label: "🔥 Royal Tandoor Theme",
+    badgeClass: "bg-red-600/90 text-white border-red-400/50",
+    activePill: "border-red-500 bg-gradient-to-r from-red-600 to-orange-600 text-white shadow-md shadow-red-500/30",
+    dot: "bg-red-500",
+    mood: "spicy",
+  },
+};
+
+function buildDishDescription(d: { name: string; diet: string; jainFriendly?: boolean }): string {
+  const n = d.name.toLowerCase();
+  if (n.includes("dosa")) return "Crisp golden roast, served hot with fresh chutneys.";
+  if (n.includes("idli")) return "Steamed pillowy-soft & paired with warm sambar.";
+  if (n.includes("biryani")) return "Slow-dum fragrant rice layered with bold house masala.";
+  if (n.includes("crab") || n.includes("prawn") || n.includes("fish")) return "Coastal-spiced catch cooked fresh to order.";
+  if (n.includes("thali")) return "Balanced platter of house curries, bread & sides.";
+  if (n.includes("paneer")) return "Soft seared paneer simmered in rich aromatic masala.";
+  if (n.includes("noodle") || n.includes("fried rice") || n.includes("manchurian") || n.includes("chilli")) return "Wok-tossed smoky crunch with zesty glaze.";
+  if (n.includes("paratha") || n.includes("chole") || n.includes("naan")) return "Warm, flaky comfort paired with slow-cooked masala.";
+  if (n.includes("puri") || n.includes("bhaji") || n.includes("chaat") || n.includes("samosa")) return "Tangy, crunchy street-style favorite packed fresh.";
+  if (n.includes("salad") || n.includes("bowl")) return "Fresh crisp greens tossed in zingy house dressing.";
+  if (n.includes("cake") || n.includes("gulab") || n.includes("halwa") || n.includes("brownie")) return "Freshly finished sweet indulgence, packed with care.";
+  if (d.jainFriendly) return "Clean sattvik prep with zero onion or garlic.";
+  if (d.diet === "eggetarian") return "Protein-rich egg classic seasoned fresh to order.";
+  if (d.diet === "nonveg") return "Tender slow-spiced non-veg favorite cooked fresh.";
+  return "Wholesome freshly prepared kitchen classic.";
+}
+
 const inrFmt = new Intl.NumberFormat("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const formatInr = (n: number | string | null | undefined) => {
   const num = Number(n ?? 0);
@@ -123,6 +173,15 @@ export const GroupOrderView: React.FC<{
   const [busyItemId, setBusyItemId] = useState<string | null>(null);
   const [addedBurstMap, setAddedBurstMap] = useState<Record<string, number>>({});
   const [bagDrawerOpen, setBagDrawerOpen] = useState(false);
+  useEffect(() => {
+    if (!bagDrawerOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setBagDrawerOpen(false);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [bagDrawerOpen]);
+
   const [copied, setCopied] = useState(false);
   const [chatMsgs, setChatMsgs] = useState<GroupChatMsg[]>([]);
   const [chatInput, setChatInput] = useState("");
@@ -610,8 +669,13 @@ export const GroupOrderView: React.FC<{
     ? getRestaurantImageUrl(room.restaurant.name, room.restaurant.cuisineTags)
     : "";
 
+  const activeDietTheme = DIET_THEME_META[diet] ?? DIET_THEME_META.veg;
+
   return (
-    <div className="min-h-screen bg-[#FBF8F3] px-4 py-8">
+    <div
+      data-diet-theme={diet}
+      className="group-order-shell min-h-screen bg-[#FBF8F3] px-4 py-8 transition-all duration-500"
+    >
       <div className="mx-auto max-w-5xl">
         <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
           <button
@@ -644,15 +708,20 @@ export const GroupOrderView: React.FC<{
         ) : (
           <div className="space-y-5">
             {/* Hero Header with Food Photo */}
-            <div className="overflow-hidden rounded-3xl border border-stone-200 bg-white shadow-sm">
+            <div className="group-hero-card overflow-hidden rounded-3xl border border-stone-200 bg-white shadow-sm transition-all duration-300">
               <div className="relative h-36 w-full overflow-hidden">
                 <FoodImage src={heroImg} alt={room.restaurant.name} className="h-full w-full" />
                 <div className="absolute inset-0 bg-gradient-to-t from-black/75 via-black/30 to-transparent" />
                 <div className="absolute inset-x-5 bottom-4 flex flex-wrap items-end justify-between gap-3 text-white">
                   <div>
-                    <div className="mb-1 inline-flex items-center gap-1.5 rounded-full bg-white/20 px-2.5 py-0.5 text-[11px] font-bold backdrop-blur">
-                      <Users className="h-3.5 w-3.5" />
-                      Group Order • {room.code}
+                    <div className="mb-1 flex flex-wrap items-center gap-1.5">
+                      <span className="inline-flex items-center gap-1.5 rounded-full bg-white/20 px-2.5 py-0.5 text-[11px] font-bold backdrop-blur">
+                        <Users className="h-3.5 w-3.5" />
+                        Group Order • {room.code}
+                      </span>
+                      <span className={`inline-flex items-center rounded-full border px-2.5 py-0.5 text-[10px] font-extrabold backdrop-blur ${activeDietTheme.badgeClass}`}>
+                        {activeDietTheme.label}
+                      </span>
                     </div>
                     <h1 className="text-2xl font-extrabold leading-tight">{room.title}</h1>
                     <p className="text-xs text-stone-200">
@@ -743,15 +812,16 @@ export const GroupOrderView: React.FC<{
                       className="h-10 rounded-xl border border-stone-200 bg-stone-50/50 px-3 text-sm outline-none transition focus:border-orange-500 focus:bg-white"
                     />
                   </div>
-                  {/* Interactive Diet Pills (replaces plain OS select!) */}
+                  {/* 4 Theme-Switching Diet Pills */}
                   <div className="mt-2.5 flex flex-wrap gap-2">
                     {[
-                      { id: "veg", label: "Veg", dot: "bg-emerald-500" },
-                      { id: "jain", label: "Jain", dot: "bg-green-600" },
-                      { id: "eggetarian", label: "Eggetarian", dot: "bg-amber-500" },
-                      { id: "nonveg", label: "Non-Veg", dot: "bg-red-500" },
+                      { id: "veg", label: "Veg" },
+                      { id: "jain", label: "Jain" },
+                      { id: "eggetarian", label: "Eggetarian" },
+                      { id: "nonveg", label: "Non-Veg" },
                     ].map((opt) => {
                       const active = diet === opt.id;
+                      const meta = DIET_THEME_META[opt.id];
                       return (
                         <button
                           key={opt.id}
@@ -759,14 +829,15 @@ export const GroupOrderView: React.FC<{
                           onClick={() => {
                             setDiet(opt.id);
                             playDietSound(opt.id);
+                            triggerGenieReaction(`Switched to ${meta.label}!`, meta.mood, undefined, true);
                           }}
                           className={`inline-flex items-center gap-1.5 rounded-full border px-3.5 py-1.5 text-xs font-bold transition-all active:scale-95 ${
                             active
-                              ? "border-orange-500 bg-orange-600 text-white shadow-sm shadow-orange-500/25"
+                              ? meta.activePill
                               : "border-stone-200 bg-stone-50 text-stone-700 hover:border-orange-300 hover:bg-orange-50/60"
                           }`}
                         >
-                          <span className={`h-2 w-2 rounded-full ${active ? "bg-white" : opt.dot}`} />
+                          <span className={`h-2 w-2 rounded-full ${active ? "bg-white" : meta.dot}`} />
                           {opt.label}
                         </button>
                       );
@@ -863,16 +934,17 @@ export const GroupOrderView: React.FC<{
                             <div className="truncate text-xs font-extrabold text-stone-900 group-hover/gd:text-orange-700 transition">
                               {d.name}
                             </div>
-                            <div className="mt-0.5 flex items-center gap-1.5 text-[11px] font-extrabold text-stone-800">
+                            <p className="dish-desc-text mt-0.5 line-clamp-1 text-[10px] leading-snug text-stone-500">
+                              {buildDishDescription(d)}
+                            </p>
+                            <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[10.5px] font-extrabold text-stone-800">
                               <span>₹{d.priceInr}</span>
                               {d.jainFriendly && (
                                 <span className="rounded bg-emerald-100 px-1.5 py-0.5 text-[8.5px] font-bold text-emerald-800">Jain</span>
                               )}
-                            </div>
-                            <div className="text-[10px] text-stone-500">
-                              {d.diet}
+                              <span className="font-semibold text-stone-500">{d.diet}</span>
                               {!d.safeForParticipant && (
-                                <span className="ml-1 font-bold text-red-600">• Blocked</span>
+                                <span className="font-bold text-red-600">• Blocked</span>
                               )}
                             </div>
                           </div>
@@ -1168,7 +1240,7 @@ export const GroupOrderView: React.FC<{
       {/* Slide-over Shared Bag Drawer accessible directly while using Group Chat */}
       {bagDrawerOpen && room && (
         <div
-          className="fixed inset-0 z-[80] flex justify-end bg-black/35 backdrop-blur-xs"
+          className="fixed inset-0 z-[105] flex justify-end bg-black/40 backdrop-blur-xs"
           onClick={() => setBagDrawerOpen(false)}
         >
           <div

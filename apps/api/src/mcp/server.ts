@@ -24,6 +24,8 @@ import {
 } from "../services/commerce.js";
 import { trackInjectionStripped, trackMcpCall } from "../services/telemetry.js";
 import { ISSUE_TYPES, reportOrderIssue } from "../services/support.js";
+import { bookTable } from "../services/dineout.js";
+import { scheduleOrderFromCart } from "../services/scheduledOrders.js";
 
 function okResult(data: Record<string, unknown>, toolName: string, startedAt: number) {
   trackMcpCall(toolName, Date.now() - startedAt);
@@ -312,6 +314,33 @@ const OrderHistoryOutputShape = {
   }).passthrough()),
 };
 
+const BookTableOutputShape = {
+  id: z.string(),
+  bookingCode: z.string(),
+  restaurantId: z.string(),
+  restaurantName: z.string(),
+  city: z.string(),
+  partySize: z.number(),
+  bookingDate: z.string(),
+  timeSlot: z.string(),
+  discountLabel: z.string(),
+  status: z.string(),
+  specialNote: z.string().nullable(),
+  createdAt: z.string(),
+};
+
+const ScheduleOrderOutputShape = {
+  id: z.string(),
+  restaurantId: z.string(),
+  restaurantName: z.string(),
+  itemCount: z.number(),
+  totalInr: z.number(),
+  scheduledFor: z.string(),
+  scheduledForIst: z.string(),
+  note: z.string().nullable(),
+  status: z.string(),
+};
+
 const ReportIssueOutputShape = {
   duplicate: z.boolean(),
   ticket: z.object({
@@ -542,6 +571,11 @@ export function createTwiggyMcpServer(user: UserProfile): McpServer {
           .optional()
           .default(false)
           .describe("Must be true ONLY after the user explicitly confirmed an order total exceeding ₹2,000"),
+        incognito: z
+          .boolean()
+          .optional()
+          .default(false)
+          .describe("AI Incognito Mode: places the order privately without training preference memory (auto-hides from history after 3h)"),
       },
       outputSchema: PlaceOrderOutputShape,
       annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false },
@@ -552,6 +586,7 @@ export function createTwiggyMcpServer(user: UserProfile): McpServer {
         const res = await placeOrder(user, {
           confirmationId: args.confirmation_id,
           confirmHighValue: args.confirm_high_value,
+          incognito: args.incognito,
         });
         return okResult(res as unknown as Record<string, unknown>, "place_order", t0);
       } catch (err) {
@@ -733,6 +768,69 @@ export function createTwiggyMcpServer(user: UserProfile): McpServer {
         return okResult(res as unknown as Record<string, unknown>, "report_order_issue", t0);
       } catch (err) {
         return errResult(err, "report_order_issue", t0);
+      }
+    }
+  );
+
+  // Twiggy Dineout table reservation helper tool (14th tool — mirrors Swiggy Dineout MCP)
+  server.registerTool(
+    "book_table",
+    {
+      title: "Book Dineout Table",
+      description:
+        "Reserve a table at an open restaurant in the Twiggy catalog with an instant booking code (DIN-XXXX) and flat 20% Off Bill Pass. Accepts restaurant ID (e.g. R001) or partial restaurant name.",
+      inputSchema: {
+        restaurant: z.string().min(1).describe("Restaurant ID (R001) or name (e.g. Spice Kitchen)"),
+        party_size: z.number().int().min(1).max(12).describe("Number of guests (1-12)"),
+        booking_date: z.string().optional().describe("Date in YYYY-MM-DD format (defaults to today)"),
+        time_slot: z.string().min(1).describe("Reservation time slot (e.g. '8:00 PM')"),
+        special_note: z.string().max(200).optional().describe("Optional seating or occasion note"),
+      },
+      outputSchema: BookTableOutputShape,
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+    },
+    async (args) => {
+      const t0 = Date.now();
+      try {
+        const res = await bookTable(user, {
+          restaurantIdOrName: args.restaurant,
+          partySize: args.party_size,
+          bookingDate: args.booking_date,
+          timeSlot: args.time_slot,
+          specialNote: args.special_note,
+        });
+        return okResult(res as unknown as Record<string, unknown>, "book_table", t0);
+      } catch (err) {
+        return errResult(err, "book_table", t0);
+      }
+    }
+  );
+
+  // Scheduled Order MCP tool (15th tool — lets Genie schedule the user's cart directly in chat!)
+  server.registerTool(
+    "schedule_order",
+    {
+      title: "Schedule Order",
+      description:
+        "Schedule the authenticated user's current safe cart to auto-place at a future clock time (e.g. '10:52', '10 52', '8:00 PM', 'in 30 mins', or ISO timestamp). Re-verifies diet, allergens, and restaurant open status both now and automatically at dispatch time.",
+      inputSchema: {
+        scheduled_for: z.string().min(1).describe("Future time string in IST (e.g. '10:52', '8:30 PM', 'in 30 mins') or ISO timestamp"),
+        note: z.string().max(240).optional().describe("Optional delivery or schedule note"),
+      },
+      outputSchema: ScheduleOrderOutputShape,
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+    },
+    async (args) => {
+      const t0 = Date.now();
+      try {
+        const res = await scheduleOrderFromCart(user, {
+          scheduledFor: args.scheduled_for,
+          note: args.note,
+          clearCartAfter: true,
+        });
+        return okResult(res as unknown as Record<string, unknown>, "schedule_order", t0);
+      } catch (err) {
+        return errResult(err, "schedule_order", t0);
       }
     }
   );

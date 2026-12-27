@@ -1,7 +1,14 @@
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
+import { createPortal } from "react-dom";
 import { AlertTriangle, Camera, CheckCircle2, Clock, CreditCard, PackageX, ShieldAlert, Trash2, UtensilsCrossed, X } from "lucide-react";
 import { api } from "../api";
 import type { OrderSummary } from "../types";
+
+const inrFmt = new Intl.NumberFormat("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const formatInr = (n: number | string | null | undefined) => {
+  const num = Number(n ?? 0);
+  return Number.isFinite(num) ? inrFmt.format(num) : "0.00";
+};
 
 const ISSUES = [
   { key: "NOT_DELIVERED", label: "Order never arrived", sub: "GPS & OTP audit review (no blind instant payout)", icon: PackageX, photoReq: false, tone: "text-red-600 bg-red-50 border-red-200" },
@@ -85,6 +92,14 @@ export const ReportIssueModal: React.FC<{
   const selectedSpec = ISSUES.find((i) => i.key === issueType) ?? ISSUES[0];
   const needsDishPicker = issueType === "MISSING_ITEM" || issueType === "WRONG_ITEM";
 
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") onClose();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [onClose]);
+
   const toggleDish = (id: string) =>
     setSelectedDishes((p) => (p.includes(id) ? p.filter((x) => x !== id) : [...p, id]));
 
@@ -127,19 +142,28 @@ export const ReportIssueModal: React.FC<{
     }
   };
 
-  return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-4 backdrop-blur-sm">
-      <div className="flex max-h-[90vh] w-full max-w-lg flex-col overflow-hidden rounded-2xl bg-white shadow-2xl">
+  return createPortal(
+    <div
+      className="fixed inset-0 z-[110] flex items-center justify-center bg-black/50 p-4 backdrop-blur-sm"
+      onClick={onClose}
+    >
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-label="Submit Support Claim"
+        className="flex max-h-[90dvh] w-full max-w-lg flex-col overflow-hidden rounded-2xl bg-white shadow-2xl"
+        onClick={(e) => e.stopPropagation()}
+      >
         {/* Sticky Header */}
         <div className="flex shrink-0 items-start justify-between gap-2 border-b border-stone-100 px-6 py-4">
-          <div>
+          <div className="min-w-0">
             <h3 className="text-lg font-extrabold text-stone-900">Submit Support Claim</h3>
-            <p className="text-xs text-stone-500">
-              {order.restaurantName} • ₹{order.totalInr} •{" "}
+            <p className="break-words text-xs text-stone-500">
+              {order.restaurantName} • ₹{formatInr(order.totalInr)} •{" "}
               <span className="font-mono">{order.orderId}</span>
             </p>
           </div>
-          <button onClick={onClose} className="rounded-lg p-1 text-stone-400 hover:bg-stone-100">
+          <button onClick={onClose} className="shrink-0 rounded-lg p-1 text-stone-400 hover:bg-stone-100">
             <X className="h-5 w-5" />
           </button>
         </div>
@@ -161,7 +185,7 @@ export const ReportIssueModal: React.FC<{
               {result.ticket.requestedRefundInr > 0 && (
                 <div className="mt-1.5 rounded-xl border border-stone-200 bg-white px-3 py-2 text-xs text-stone-700 flex justify-between">
                   <span>Eligible if verified</span>
-                  <strong className="text-emerald-700">Up to ₹{result.ticket.requestedRefundInr}</strong>
+                  <strong className="text-emerald-700">Up to ₹{formatInr(result.ticket.requestedRefundInr)}</strong>
                 </div>
               )}
             </div>
@@ -229,7 +253,7 @@ export const ReportIssueModal: React.FC<{
                         />
                         {it.name} ×{it.quantity}
                       </span>
-                      <span className="font-semibold">₹{it.lineTotalInr ?? it.unitPriceInr * it.quantity}</span>
+                      <span className="shrink-0 font-semibold">₹{formatInr(it.lineTotalInr ?? it.unitPriceInr * it.quantity)}</span>
                     </label>
                   ))}
                 </div>
@@ -318,6 +342,7 @@ export const ReportIssueModal: React.FC<{
           </>
         )}
       </div>
-    </div>
+    </div>,
+    document.body
   );
 };

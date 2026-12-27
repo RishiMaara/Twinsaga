@@ -3,6 +3,7 @@ import { CheckCircle2, Clock, FastForward, KeyRound, LifeBuoy, MapPin, Package, 
 import { api, getStoredToken } from "../api";
 import type { OrderSummary } from "../types";
 import { ReportIssueModal } from "./ReportIssueModal";
+import { OrderReviewBox } from "./OrderReviewBox";
 import { GenieMascot, moodForOrderStatus } from "./GenieMascot";
 
 const inrFmt = new Intl.NumberFormat("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -316,6 +317,11 @@ export const OrderTrackerCard: React.FC<{
           <p className="mt-2 text-[10.5px] text-stone-400">
             Order is already in kitchen/transit so free cancellation is closed. Use <strong>Report Issue</strong> for instant delay or missing-item protection.
           </p>
+        )}
+        {isDelivered && (
+          <div className="mt-3">
+            <OrderReviewBox orderId={order.orderId} restaurantName={order.restaurantName} />
+          </div>
         )}
       </div>
 

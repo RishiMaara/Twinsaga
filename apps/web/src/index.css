@@ -258,7 +258,99 @@ html[data-theme="dark"] .border-amber-200,
 html[data-theme="dark"] .border-amber-200\/80,
 html[data-theme="dark"] .border-amber-300,
 html[data-theme="dark"] .border-amber-300\/80 {
-  border-color: rgba(251, 191, 36, 0.38) !important;
+  border-color: rgba(251, 191, 36, 0.35) !important;
+}
+
+/* ── Global Dark-Mode Pastel & Opacity Sweep (Zero pale cards ever!) ──────── */
+html[data-theme="dark"] [class^="bg-red-50"],
+html[data-theme="dark"] [class*=" bg-red-50"],
+html[data-theme="dark"] [class^="bg-rose-50"],
+html[data-theme="dark"] [class*=" bg-rose-50"] {
+  background-color: rgba(127, 29, 29, 0.34) !important;
+}
+html[data-theme="dark"] [class^="bg-red-100"],
+html[data-theme="dark"] [class*=" bg-red-100"],
+html[data-theme="dark"] [class^="bg-rose-100"],
+html[data-theme="dark"] [class*=" bg-rose-100"] {
+  background-color: rgba(153, 27, 27, 0.42) !important;
+}
+html[data-theme="dark"] [class^="bg-amber-50"],
+html[data-theme="dark"] [class*=" bg-amber-50"],
+html[data-theme="dark"] [class^="bg-yellow-50"],
+html[data-theme="dark"] [class*=" bg-yellow-50"] {
+  background-color: rgba(120, 53, 15, 0.32) !important;
+}
+html[data-theme="dark"] [class^="bg-amber-100"],
+html[data-theme="dark"] [class*=" bg-amber-100"],
+html[data-theme="dark"] [class^="bg-yellow-100"],
+html[data-theme="dark"] [class*=" bg-yellow-100"] {
+  background-color: rgba(146, 64, 14, 0.42) !important;
+}
+html[data-theme="dark"] [class^="bg-emerald-50"],
+html[data-theme="dark"] [class*=" bg-emerald-50"],
+html[data-theme="dark"] [class^="bg-green-50"],
+html[data-theme="dark"] [class*=" bg-green-50"],
+html[data-theme="dark"] [class^="bg-teal-50"],
+html[data-theme="dark"] [class*=" bg-teal-50"] {
+  background-color: rgba(6, 78, 59, 0.32) !important;
+}
+html[data-theme="dark"] [class^="bg-emerald-100"],
+html[data-theme="dark"] [class*=" bg-emerald-100"],
+html[data-theme="dark"] [class^="bg-green-100"],
+html[data-theme="dark"] [class*=" bg-green-100"],
+html[data-theme="dark"] [class^="bg-teal-100"],
+html[data-theme="dark"] [class*=" bg-teal-100"] {
+  background-color: rgba(6, 95, 70, 0.42) !important;
+}
+html[data-theme="dark"] [class^="bg-indigo-50"],
+html[data-theme="dark"] [class*=" bg-indigo-50"],
+html[data-theme="dark"] [class^="bg-sky-50"],
+html[data-theme="dark"] [class*=" bg-sky-50"],
+html[data-theme="dark"] [class^="bg-blue-50"],
+html[data-theme="dark"] [class*=" bg-blue-50"] {
+  background-color: rgba(49, 46, 129, 0.34) !important;
+}
+html[data-theme="dark"] [class^="bg-indigo-100"],
+html[data-theme="dark"] [class*=" bg-indigo-100"],
+html[data-theme="dark"] [class^="bg-sky-100"],
+html[data-theme="dark"] [class*=" bg-sky-100"] {
+  background-color: rgba(55, 48, 163, 0.42) !important;
+}
+html[data-theme="dark"] [class^="bg-orange-50"],
+html[data-theme="dark"] [class*=" bg-orange-50"] {
+  background-color: rgba(154, 52, 18, 0.28) !important;
+}
+html[data-theme="dark"] [class^="bg-orange-100"],
+html[data-theme="dark"] [class*=" bg-orange-100"] {
+  background-color: rgba(154, 52, 18, 0.4) !important;
+}
+html[data-theme="dark"] [class^="bg-pink-50"],
+html[data-theme="dark"] [class*=" bg-pink-50"],
+html[data-theme="dark"] [class^="bg-fuchsia-50"],
+html[data-theme="dark"] [class*=" bg-fuchsia-50"],
+html[data-theme="dark"] [class^="bg-purple-50"],
+html[data-theme="dark"] [class*=" bg-purple-50"] {
+  background-color: rgba(112, 26, 117, 0.32) !important;
+}
+html[data-theme="dark"] [class^="border-indigo-200"],
+html[data-theme="dark"] [class*=" border-indigo-200"],
+html[data-theme="dark"] [class^="border-indigo-300"],
+html[data-theme="dark"] [class*=" border-indigo-300"] {
+  border-color: rgba(129, 140, 248, 0.38) !important;
+}
+html[data-theme="dark"] [class*="text-indigo-800"],
+html[data-theme="dark"] [class*="text-indigo-900"],
+html[data-theme="dark"] [class*="text-indigo-700"] {
+  color: #c7d2fe !important;
+}
+
+/* ── Animated Header AI Incognito Spy Genie Pill ──────────────────────────── */
+@keyframes incognito-stealth-glow {
+  0%, 100% { box-shadow: 0 0 0 0 rgba(99, 102, 241, 0.45); }
+  50% { box-shadow: 0 0 14px 3px rgba(129, 140, 248, 0.55); }
+}
+.incognito-pill-on {
+  animation: incognito-stealth-glow 2s ease-in-out infinite;
 }
 html[data-theme="dark"] .text-red-900 {
   color: #fecaca !important;
@@ -663,31 +755,86 @@ html[data-theme="dark"] .sidebar-profile-card {
 }
 
 html[data-theme="dark"] .explore-themed-canvas[data-explore-theme="south-indian"] {
-  --exp-bg: linear-gradient(180deg, rgba(20, 83, 45, 0.62) 0%, rgba(17, 46, 29, 0.38) 42%, transparent 100%);
+  --exp-accent: #22c55e;
+  --exp-glow: rgba(34, 197, 94, 0.34);
+  --exp-bg:
+    radial-gradient(ellipse 80% 42% at 50% 0%, rgba(34, 197, 94, 0.32), transparent 72%),
+    linear-gradient(180deg, rgba(20, 83, 45, 0.72) 0%, rgba(15, 48, 28, 0.42) 48%, rgba(12, 18, 14, 0.25) 100%);
 }
 html[data-theme="dark"] .explore-themed-canvas[data-explore-theme="north-indian"] {
-  --exp-bg: linear-gradient(180deg, rgba(120, 53, 15, 0.58) 0%, rgba(67, 28, 12, 0.34) 42%, transparent 100%);
+  --exp-accent: #f59e0b;
+  --exp-glow: rgba(245, 158, 11, 0.32);
+  --exp-bg:
+    radial-gradient(ellipse 80% 42% at 50% 0%, rgba(245, 158, 11, 0.3), transparent 72%),
+    linear-gradient(180deg, rgba(146, 64, 14, 0.68) 0%, rgba(78, 34, 10, 0.4) 48%, rgba(18, 12, 9, 0.22) 100%);
 }
 html[data-theme="dark"] .explore-themed-canvas[data-explore-theme="biryani"] {
-  --exp-bg: linear-gradient(180deg, rgba(113, 63, 18, 0.58) 0%, rgba(64, 38, 10, 0.34) 42%, transparent 100%);
+  --exp-accent: #eab308;
+  --exp-glow: rgba(234, 179, 8, 0.34);
+  --exp-bg:
+    radial-gradient(ellipse 80% 42% at 50% 0%, rgba(234, 179, 8, 0.3), transparent 72%),
+    linear-gradient(180deg, rgba(133, 77, 14, 0.68) 0%, rgba(72, 42, 10, 0.4) 48%, rgba(18, 14, 9, 0.22) 100%);
 }
 html[data-theme="dark"] .explore-themed-canvas[data-explore-theme="chinese"] {
-  --exp-bg: linear-gradient(180deg, rgba(127, 29, 29, 0.6) 0%, rgba(68, 18, 22, 0.35) 42%, transparent 100%);
+  --exp-accent: #ef4444;
+  --exp-glow: rgba(239, 68, 68, 0.34);
+  --exp-bg:
+    radial-gradient(ellipse 80% 42% at 50% 0%, rgba(239, 68, 68, 0.32), transparent 72%),
+    linear-gradient(180deg, rgba(153, 27, 27, 0.68) 0%, rgba(76, 18, 22, 0.4) 48%, rgba(18, 10, 12, 0.22) 100%);
 }
 html[data-theme="dark"] .explore-themed-canvas[data-explore-theme="street-food"] {
-  --exp-bg: linear-gradient(180deg, rgba(131, 24, 67, 0.55) 0%, rgba(76, 29, 44, 0.3) 42%, transparent 100%);
+  --exp-accent: #e879f9;
+  --exp-glow: rgba(217, 70, 239, 0.34);
+  --exp-bg:
+    radial-gradient(ellipse 80% 42% at 50% 0%, rgba(217, 70, 239, 0.3), transparent 72%),
+    linear-gradient(180deg, rgba(134, 25, 143, 0.64) 0%, rgba(76, 20, 82, 0.38) 48%, rgba(18, 10, 20, 0.22) 100%);
 }
 html[data-theme="dark"] .explore-themed-canvas[data-explore-theme="healthy"] {
-  --exp-bg: linear-gradient(180deg, rgba(17, 94, 89, 0.58) 0%, rgba(15, 52, 48, 0.34) 42%, transparent 100%);
+  --exp-accent: #14b8a6;
+  --exp-glow: rgba(20, 184, 166, 0.34);
+  --exp-bg:
+    radial-gradient(ellipse 80% 42% at 50% 0%, rgba(20, 184, 166, 0.3), transparent 72%),
+    linear-gradient(180deg, rgba(17, 94, 89, 0.68) 0%, rgba(14, 54, 50, 0.4) 48%, rgba(10, 18, 18, 0.22) 100%);
 }
 html[data-theme="dark"] .explore-themed-canvas[data-explore-theme="desserts"] {
-  --exp-bg: linear-gradient(180deg, rgba(131, 24, 67, 0.52) 0%, rgba(80, 22, 45, 0.28) 42%, transparent 100%);
+  --exp-accent: #f472b6;
+  --exp-glow: rgba(244, 114, 182, 0.34);
+  --exp-bg:
+    radial-gradient(ellipse 80% 42% at 50% 0%, rgba(236, 72, 153, 0.3), transparent 72%),
+    linear-gradient(180deg, rgba(157, 23, 77, 0.64) 0%, rgba(82, 22, 48, 0.38) 48%, rgba(18, 10, 16, 0.22) 100%);
 }
 html[data-theme="dark"] .explore-themed-canvas[data-explore-theme="seafood"] {
-  --exp-bg: linear-gradient(180deg, rgba(12, 74, 110, 0.62) 0%, rgba(14, 44, 66, 0.36) 42%, transparent 100%);
+  --exp-accent: #38bdf8;
+  --exp-glow: rgba(56, 189, 248, 0.34);
+  --exp-bg:
+    radial-gradient(ellipse 80% 42% at 50% 0%, rgba(14, 165, 233, 0.32), transparent 72%),
+    linear-gradient(180deg, rgba(12, 74, 110, 0.72) 0%, rgba(12, 44, 68, 0.42) 48%, rgba(10, 16, 22, 0.22) 100%);
 }
 html[data-theme="dark"] .explore-themed-canvas[data-explore-theme="spicy"] {
-  --exp-bg: linear-gradient(180deg, rgba(154, 52, 18, 0.6) 0%, rgba(80, 24, 16, 0.34) 42%, transparent 100%);
+  --exp-accent: #f97316;
+  --exp-glow: rgba(249, 115, 22, 0.36);
+  --exp-bg:
+    radial-gradient(ellipse 80% 42% at 50% 0%, rgba(249, 115, 22, 0.34), transparent 72%),
+    linear-gradient(180deg, rgba(154, 52, 18, 0.7) 0%, rgba(84, 24, 14, 0.42) 48%, rgba(20, 10, 8, 0.22) 100%);
+}
+html[data-theme="dark"] .explore-themed-canvas[data-explore-theme="budget"] {
+  --exp-accent: #facc15;
+  --exp-glow: rgba(250, 204, 21, 0.28);
+  --exp-bg:
+    radial-gradient(ellipse 80% 42% at 50% 0%, rgba(250, 204, 21, 0.26), transparent 72%),
+    linear-gradient(180deg, rgba(133, 77, 14, 0.6) 0%, rgba(72, 44, 12, 0.34) 48%, rgba(18, 14, 8, 0.2) 100%);
+}
+html[data-theme="dark"] .explore-themed-canvas[data-explore-theme]:not([data-explore-theme="default"]) .explore-search-shell {
+  border-color: color-mix(in srgb, var(--exp-accent) 62%, transparent) !important;
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--exp-accent) 30%, transparent), 0 10px 26px -12px var(--exp-glow, rgba(249, 115, 22, 0.3));
+}
+html[data-theme="dark"] .explore-themed-canvas[data-explore-theme]:not([data-explore-theme="default"]) .explore-hero-card {
+  border-color: color-mix(in srgb, var(--exp-accent) 65%, transparent) !important;
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--exp-accent) 28%, transparent), 0 14px 36px -14px var(--exp-glow, rgba(249, 115, 22, 0.35)) !important;
+}
+html[data-theme="dark"] .explore-themed-canvas[data-explore-theme]:not([data-explore-theme="default"]) .sort-card-anim {
+  border-color: color-mix(in srgb, var(--exp-accent) 38%, rgba(255, 255, 255, 0.08)) !important;
+  box-shadow: 0 10px 24px -14px var(--exp-glow, rgba(249, 115, 22, 0.22));
 }
 html[data-theme="dark"] .explore-themed-canvas[data-explore-theme="budget"] {
   --exp-bg: linear-gradient(180deg, rgba(120, 53, 15, 0.48) 0%, rgba(64, 40, 12, 0.26) 42%, transparent 100%);
@@ -735,6 +882,31 @@ html[data-theme="dark"] .explore-city-scrim {
   animation-name: undo-shrink;
   animation-timing-function: linear;
   animation-fill-mode: forwards;
+}
+
+/* ── Twiggy Bolt Electric Lightning Surge Animation ───────────────────────── */
+@keyframes bolt-surge-bg {
+  0% { background-position: 0% 50%; box-shadow: 0 0 0 0 rgba(245, 158, 11, 0.5); }
+  50% { background-position: 100% 50%; box-shadow: 0 4px 18px 2px rgba(250, 204, 21, 0.55); }
+  100% { background-position: 0% 50%; box-shadow: 0 0 0 0 rgba(245, 158, 11, 0.5); }
+}
+@keyframes bolt-spark-rise {
+  0% { opacity: 0; transform: translate(-50%, 4px) scale(0.6); }
+  25% { opacity: 1; transform: translate(calc(-50% + var(--dx, 0px) * 0.5), -10px) scale(1.1); }
+  100% { opacity: 0; transform: translate(calc(-50% + var(--dx, 0px)), -26px) scale(0.55); }
+}
+.bolt-surge-btn {
+  background: linear-gradient(120deg, #facc15, #f59e0b, #fde047, #f59e0b);
+  background-size: 240% 240%;
+  animation: bolt-surge-bg 1.8s ease-in-out infinite;
+}
+.bolt-spark {
+  position: absolute;
+  top: -2px;
+  left: 50%;
+  pointer-events: none;
+  z-index: 20;
+  animation: bolt-spark-rise var(--dur, 0.85s) ease-out infinite;
 }
 
 /* ── Dish Menu Card Description & Metadata Micro-Animations ───────────────── */
@@ -818,4 +990,207 @@ html[data-theme="dark"] .dish-meta-pill.bg-emerald-50\/90 {
 html[data-theme="dark"] .dish-meta-pill.bg-amber-50 {
   background-color: rgba(120, 53, 15, 0.45);
   color: #fcd34d;
+}
+
+/* ── Genie Guided Demo Tour (Quick Demo → live page-travelling showcase) ──── */
+@keyframes tour-card-pop {
+  from {
+    opacity: 0;
+    transform: translateY(14px) scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+@keyframes tour-ring-pulse {
+  0%, 100% {
+    box-shadow: 0 0 0 2px rgba(249, 115, 22, 0.9), 0 0 0 6px rgba(249, 115, 22, 0.22);
+  }
+  50% {
+    box-shadow: 0 0 0 3px rgba(245, 158, 11, 1), 0 0 0 11px rgba(245, 158, 11, 0.08);
+  }
+}
+.tour-card-enter {
+  animation: tour-card-pop 0.34s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+.tour-spotlight-cutout {
+  box-shadow:
+    0 0 0 3px rgba(249, 115, 22, 0.95),
+    0 0 28px 4px rgba(245, 158, 11, 0.45),
+    0 0 0 9999px rgba(15, 12, 10, 0.54);
+  transition:
+    left 0.48s cubic-bezier(0.22, 1, 0.36, 1),
+    top 0.48s cubic-bezier(0.22, 1, 0.36, 1),
+    width 0.48s cubic-bezier(0.22, 1, 0.36, 1),
+    height 0.48s cubic-bezier(0.22, 1, 0.36, 1);
+}
+.tour-bubble-glide {
+  transition:
+    left 0.5s cubic-bezier(0.22, 1, 0.36, 1),
+    top 0.5s cubic-bezier(0.22, 1, 0.36, 1),
+    width 0.35s ease;
+}
+.tour-nav-spotlight {
+  position: relative;
+  z-index: 20;
+  animation: tour-ring-pulse 1.5s ease-in-out infinite;
+}
+html[data-theme="dark"] .tour-card {
+  background-color: rgba(24, 24, 27, 0.97);
+  border-color: rgba(251, 146, 60, 0.55);
+  color: #f5f5f4;
+  box-shadow: 0 28px 65px -15px rgba(0, 0, 0, 0.78);
+}
+html[data-theme="dark"] .tour-arrow {
+  background-color: rgba(24, 24, 27, 0.97);
+  border-color: rgba(251, 146, 60, 0.55);
+}
+
+/* ── Auth Page Dark Mode Ambient Obsidian Backdrop ────────────────────────── */
+html[data-theme="dark"] .auth-shell {
+  background:
+    radial-gradient(circle at 18% 22%, rgba(234, 88, 12, 0.16), transparent 44%),
+    radial-gradient(circle at 84% 78%, rgba(99, 102, 241, 0.12), transparent 42%),
+    linear-gradient(145deg, #0b0a09 0%, #141210 52%, #1c1310 100%) !important;
+}
+html[data-theme="dark"] .auth-shell > div {
+  border-color: rgba(255, 255, 255, 0.1) !important;
+  box-shadow: 0 32px 80px -18px rgba(0, 0, 0, 0.78) !important;
+}
+
+/* ── Animated Header Quick Tour Launch Pill ──────────────────────────────── */
+@keyframes tour-btn-shimmer {
+  0% { background-position: 0% 50%; }
+  50% { background-position: 100% 50%; }
+  100% { background-position: 0% 50%; }
+}
+@keyframes tour-spark-spin {
+  0%, 100% { transform: rotate(0deg) scale(1); }
+  50% { transform: rotate(18deg) scale(1.18); }
+}
+.tour-launch-btn {
+  background: linear-gradient(120deg, #fff7ed, #ffedd5, #fef3c7, #fff7ed);
+  background-size: 240% 240%;
+  animation: tour-btn-shimmer 3.2s ease-in-out infinite;
+}
+.tour-launch-btn:hover .tour-launch-icon,
+.tour-launch-icon {
+  animation: tour-spark-spin 2.2s ease-in-out infinite;
+}
+html[data-theme="dark"] .tour-launch-btn {
+  background: linear-gradient(120deg, rgba(154, 52, 18, 0.5), rgba(180, 83, 9, 0.45), rgba(124, 45, 18, 0.55));
+  background-size: 240% 240%;
+  border-color: rgba(251, 146, 60, 0.45);
+  color: #fed7aa;
+}
+
+/* ── Explore Sort Icon & Card Re-order Animation ─────────────────────────── */
+@keyframes sort-flip-pop {
+  0% { transform: rotate(0deg) scale(1); }
+  50% { transform: rotate(180deg) scale(1.22); }
+  100% { transform: rotate(360deg) scale(1); }
+}
+@keyframes sort-card-in {
+  from {
+    opacity: 0;
+    transform: translateY(12px) scale(0.975);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+.sort-icon-spin {
+  animation: sort-flip-pop 0.48s cubic-bezier(0.22, 1, 0.36, 1);
+}
+.sort-card-anim {
+  animation: sort-card-in 0.34s cubic-bezier(0.22, 1, 0.36, 1) backwards;
+}
+
+/* ── Group Order 4 Dietary Themes (Light + Dark Safe!) ───────────────────── */
+.group-order-shell {
+  --grp-accent: #16a34a;
+  --grp-glow: rgba(34, 197, 94, 0.24);
+  transition: background 480ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+.group-order-shell[data-diet-theme="veg"] {
+  --grp-accent: #16a34a;
+  --grp-glow: rgba(34, 197, 94, 0.26);
+  background: linear-gradient(180deg, rgba(220, 252, 231, 0.8) 0%, #fbf8f3 58%);
+}
+.group-order-shell[data-diet-theme="jain"] {
+  --grp-accent: #0d9488;
+  --grp-glow: rgba(20, 184, 166, 0.26);
+  background: linear-gradient(180deg, rgba(204, 251, 241, 0.78) 0%, #fbf8f3 58%);
+}
+.group-order-shell[data-diet-theme="eggetarian"] {
+  --grp-accent: #d97706;
+  --grp-glow: rgba(245, 158, 11, 0.26);
+  background: linear-gradient(180deg, rgba(254, 243, 199, 0.82) 0%, #fbf8f3 58%);
+}
+.group-order-shell[data-diet-theme="nonveg"] {
+  --grp-accent: #dc2626;
+  --grp-glow: rgba(239, 68, 68, 0.26);
+  background: linear-gradient(180deg, rgba(254, 226, 226, 0.78) 0%, #fbf8f3 58%);
+}
+html[data-theme="dark"] .group-order-shell[data-diet-theme="veg"] {
+  --grp-accent: #22c55e;
+  --grp-glow: rgba(34, 197, 94, 0.34);
+  background:
+    radial-gradient(ellipse 80% 42% at 50% 0%, rgba(34, 197, 94, 0.3), transparent 72%),
+    linear-gradient(180deg, #0d1f14 0%, #101311 52%, #0c0a09 100%) !important;
+}
+html[data-theme="dark"] .group-order-shell[data-diet-theme="jain"] {
+  --grp-accent: #14b8a6;
+  --grp-glow: rgba(20, 184, 166, 0.34);
+  background:
+    radial-gradient(ellipse 80% 42% at 50% 0%, rgba(20, 184, 166, 0.3), transparent 72%),
+    linear-gradient(180deg, #0d1f1d 0%, #0f1313 52%, #0c0a09 100%) !important;
+}
+html[data-theme="dark"] .group-order-shell[data-diet-theme="eggetarian"] {
+  --grp-accent: #f59e0b;
+  --grp-glow: rgba(245, 158, 11, 0.32);
+  background:
+    radial-gradient(ellipse 80% 42% at 50% 0%, rgba(245, 158, 11, 0.28), transparent 72%),
+    linear-gradient(180deg, #21180b 0%, #14110d 52%, #0c0a09 100%) !important;
+}
+html[data-theme="dark"] .group-order-shell[data-diet-theme="nonveg"] {
+  --grp-accent: #ef4444;
+  --grp-glow: rgba(239, 68, 68, 0.34);
+  background:
+    radial-gradient(ellipse 80% 42% at 50% 0%, rgba(239, 68, 68, 0.3), transparent 72%),
+    linear-gradient(180deg, #230f11 0%, #150f0f 52%, #0c0a09 100%) !important;
+}
+html[data-theme="dark"] .group-hero-card {
+  border-color: color-mix(in srgb, var(--grp-accent) 62%, transparent) !important;
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--grp-accent) 28%, transparent), 0 18px 42px -16px var(--grp-glow) !important;
+}
+html[data-theme="dark"] .tour-card h3 {
+  color: #fafaf9;
+}
+html[data-theme="dark"] .tour-card p {
+  color: #d6d3d1;
+}
+html[data-theme="dark"] .tour-card .bg-stone-50 {
+  background-color: rgba(255, 255, 255, 0.06);
+  border-color: rgba(255, 255, 255, 0.12);
+  color: #e7e5e4;
+}
+html[data-theme="dark"] .tour-card .bg-white {
+  background-color: rgba(255, 255, 255, 0.07);
+  border-color: rgba(255, 255, 255, 0.14);
+  color: #e7e5e4;
+}
+html[data-theme="dark"] .tour-card .border-stone-100 {
+  border-color: rgba(255, 255, 255, 0.08);
+}
+html[data-theme="dark"] .tour-card .bg-emerald-50 {
+  background-color: rgba(6, 78, 59, 0.45);
+  border-color: rgba(52, 211, 153, 0.35);
+  color: #6ee7b7;
+}
+html[data-theme="dark"] .tour-card .bg-orange-100 {
+  background-color: rgba(154, 52, 18, 0.45);
+  color: #fdba74;
 }

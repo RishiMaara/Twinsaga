@@ -24,7 +24,8 @@ export type GenieMood =
   | "speaking"
   | "delivery"
   | "laugh"
-  | "heavy_bag";
+  | "heavy_bag"
+  | "spy";
 
 export const GENIE_MOOD_META: Record<GenieMood, { label: string; bg: string; ring: string }> = {
   idle: { label: "Ready!", bg: "from-orange-100 to-amber-50", ring: "ring-orange-300" },
@@ -46,6 +47,7 @@ export const GENIE_MOOD_META: Record<GenieMood, { label: string; bg: string; rin
   delivery: { label: "On the way!", bg: "from-emerald-100 to-sky-50", ring: "ring-emerald-400" },
   laugh: { label: "Haha!", bg: "from-yellow-100 to-orange-100", ring: "ring-yellow-400" },
   heavy_bag: { label: "So heavy!", bg: "from-amber-100 to-orange-100", ring: "ring-amber-500" },
+  spy: { label: "Incognito!", bg: "from-indigo-100 to-slate-200", ring: "ring-indigo-400" },
 };
 
 export function detectGenieMood(params: {
@@ -174,7 +176,9 @@ export const GenieMascot: React.FC<{
           ? "#94A3B8"
           : mood === "shield"
             ? "#818CF8"
-            : "#FB923C";
+            : mood === "spy"
+              ? "#6366F1"
+              : "#FB923C";
 
   return (
     <div
@@ -206,7 +210,7 @@ export const GenieMascot: React.FC<{
             opacity="0.85"
           />
 
-          {/* Top chef hat for cooking OR turban feather jewel for classic cartoon Genie */}
+          {/* Top hat: chef hat (cooking), spy fedora (spy), or turban jewel (classic Genie) */}
           {mood === "cooking" ? (
             <g>
               <circle cx="39" cy="18" r="9" fill="#FFFFFF" stroke="#E5E7EB" strokeWidth="1.5" />
@@ -215,6 +219,14 @@ export const GenieMascot: React.FC<{
               <rect x="34" y="20" width="32" height="9" rx="3" fill="#FFFFFF" stroke="#E5E7EB" strokeWidth="1.5" />
               <path className="genie-steam" d="M24 22 Q20 14 25 8" fill="none" stroke="#FB923C" strokeWidth="2" strokeLinecap="round" />
               <path className="genie-steam" d="M76 20 Q80 12 75 6" fill="none" stroke="#FB923C" strokeWidth="2" strokeLinecap="round" style={{ animationDelay: "0.4s" }} />
+            </g>
+          ) : mood === "spy" ? (
+            <g>
+              {/* Sleek cartoon detective fedora with orange band + genie jewel */}
+              <path d="M28 29 L36 10 Q50 15 64 10 L72 29 Z" fill="#1E1B4B" stroke="#0F172A" strokeWidth="1.4" strokeLinejoin="round" />
+              <rect x="30" y="23" width="40" height="5" rx="2" fill="#F97316" />
+              <ellipse cx="50" cy="30" rx="32" ry="6.5" fill="#1E1B4B" stroke="#0F172A" strokeWidth="1.2" />
+              <circle cx="62" cy="25.5" r="2.6" fill="#FBBF24" />
             </g>
           ) : (
             <g>
@@ -241,6 +253,20 @@ export const GenieMascot: React.FC<{
           <ellipse cx="68" cy="59" rx="5.5" ry="3.2" fill={mood === "spicy" ? "#EF4444" : "#FDA4AF"} opacity={mood === "spicy" ? 0.85 : 0.55} />
 
           {/* Eyes per mood (18 distinct expressions!) */}
+          {mood === "spy" && (
+            <g>
+              {/* Sleek reflective spy shades + popped stealth trench collar */}
+              <path d="M25 43 Q37 40 48 44 L46 53 Q36 58 26 52 Z" fill="#0F172A" stroke="#312E81" strokeWidth="1.4" />
+              <path d="M75 43 Q63 40 52 44 L54 53 Q64 58 74 52 Z" fill="#0F172A" stroke="#312E81" strokeWidth="1.4" />
+              <rect x="47" y="45" width="6" height="2.8" fill="#0F172A" />
+              <line x1="30" y1="45" x2="36" y2="52" stroke="#93C5FD" strokeWidth="1.8" opacity="0.7" strokeLinecap="round" />
+              <line x1="56" y1="45" x2="62" y2="52" stroke="#93C5FD" strokeWidth="1.8" opacity="0.7" strokeLinecap="round" />
+              {/* Popped spy coat collar */}
+              <path d="M22 69 L36 74 L50 86 L34 89 L20 77 Z" fill="#1E1B4B" stroke="#312E81" strokeWidth="1" />
+              <path d="M78 69 L64 74 L50 86 L66 89 L80 77 Z" fill="#1E1B4B" stroke="#312E81" strokeWidth="1" />
+            </g>
+          )}
+
           {mood === "shield" && (
             <g>
               {/* Cool sunglasses */}
@@ -453,7 +479,7 @@ export const GenieMascot: React.FC<{
             <path d="M41 66 Q50 63 59 66" stroke="#1C1917" strokeWidth="2.6" strokeLinecap="round" fill="none" />
           ) : mood === "spicy" ? (
             <path d="M39 65 Q44 61 50 65 Q56 69 61 65" stroke="#7F1D1D" strokeWidth="2.8" strokeLinecap="round" fill="none" />
-          ) : mood === "shield" ? (
+          ) : mood === "shield" || mood === "spy" ? (
             <path d="M39 64 Q51 70 62 61" stroke="#1C1917" strokeWidth="2.8" strokeLinecap="round" fill="none" />
           ) : (
             <path d="M37 62 Q50 74 63 62" stroke="#1C1917" strokeWidth="2.8" strokeLinecap="round" fill="none" />
@@ -559,7 +585,7 @@ export const GenieReactionToast: React.FC = () => {
   return (
     <div
       key={reaction.id}
-      className="animate-group-pop fixed bottom-20 right-4 z-[70] flex max-w-sm items-center gap-3 overflow-hidden rounded-2xl border border-orange-200/90 bg-white/95 px-3.5 py-2.5 shadow-xl shadow-stone-900/15 backdrop-blur md:bottom-6 md:right-6"
+      className="animate-group-pop fixed bottom-20 right-4 z-[100] flex max-w-sm items-center gap-3 overflow-hidden rounded-2xl border border-orange-300 bg-white px-3.5 py-2.5 shadow-[0_18px_45px_-10px_rgba(24,24,27,0.32)] md:bottom-6 md:right-6"
       role="status"
       aria-live="polite"
     >

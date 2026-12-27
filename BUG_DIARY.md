@@ -10,7 +10,18 @@ A running, honest engineering diary of real bugs caught during live testing, roo
 
 | # | Date | Area | Issue | Status |
 |---|------|------|-------|--------|
-| 49 | 2026-12-27 | Scale Infra Upgrades | Added Upstash Redis REST rate limiting (memory fallback), Upstash QStash delayed scheduled-order webhook + HS256 verifier (on-read fallback), and Hybrid BM25 + 96-dim Vector RRF search | Verified green (local) |
+| 60 | 2026-12-27 | Button SFX Restored / Global Dark Pastel Sweep / Header Incognito Pill | Merging SFX into Voice silenced all button clicks when TTS Voice was OFF; `bg-red-50/70` stayed pale pink under white dark-mode text (`Live Audit Stream`); `Incognito` buried inside Bag drawer & `"turn on incognito"` ran LLM order preview | Verified green (local) |
+| 59 | 2026-12-27 | `schedule_order` Stale Preview & AM/PM Silent Jump | Scheduling emitted a stale `ORDER PREVIEW` button over an emptied cart (clicking Confirm errored `Cart is empty..`); `parseScheduleTimeIst("11 33")` near 11:32–11:33 AM silently jumped 12h to `11:33 PM` | Verified green (local) |
+| 58 | 2026-12-27 | `schedule_order` 15th MCP Tool / Variant Badges / Search `Tab` / Burst & Toast Overlap | Genie chat claimed no scheduling feature existed (`"schedule for 10 52"`); `Matching Dishes` lacked `COMBO`/`LARGE`/`★ SPECIAL` badges & `Tab` suggestion fill; bursting card & translucent toast overlapped adjacent cards | Verified green (local) |
+| 57 | 2026-12-27 | Scheduler FK Bug / Tour Light Contrast / Search Burst Genie & Desc | Scheduled orders silently hit FK violation (`orders.confirmation_id` missing in `order_confirmations`) & stayed `SCHEDULED` forever; `bg-white/98` invalid in Tailwind v3 made light-mode Tour bubble transparent; `Matching Dishes` lacked Genie face in burst & descriptions | Verified green (local) |
+| 56 | 2026-12-27 | Merged Voice+Sound / Group Picker / Group Dark Mode / Dish Descriptions / 4 Diet Themes | Separate speaker & Voice buttons; native OS `<select>` in Group modal; cream `#FBF8F3` outer background behind dark Group Order cards; missing dish descriptions; single neutral Group theme | Verified green (local) |
+| 55 | 2026-12-27 | Dark Theme Glow / Merged Tour Step / Dishes-Only Search / Search Add Burst / Delivered Reviews | Subtle dark cuisine themes; separate tour steps 8 & 9; dish search also rendered kitchen cards below; `+ Add` on `Matching Dishes` lacked burst animation; no delivered-order rating/feedback box | Verified green (local) |
+| 54 | 2026-12-27 | Dark Auth BG / Spy Genie / Header Tour / Animated Sort / Matching Dishes | Dark mode Auth outer background stayed cream `#FBF8F3`; plain sidebar tour button; generic `🕵️` emoji on Incognito; tour skipped `Under ₹300`/`Spicy`/4 `Sort` modes; `"idly dosa"` showed kitchens only without dish cards | Verified green (local) |
+| 53 | 2026-12-27 | Full-App Modal Layering / Backdrop Dismiss / INR Decimals | `Submit Support Claim` (and Dineout modal) trapped inside `.page-enter` `z-10` under `<header>` `z-40`; missing backdrop/Esc dismiss on modals; dropped `.20`/`.00` INR decimals in Support & ReportIssue; stale `13` tools text | Verified green (local) |
+| 52 | 2026-12-27 | Onboarding / Quick Demo Tour | `Quick Demo →` dropped judges into a blank chat with no guided walkthrough across features | Verified (local build) |
+| 51 | 2026-12-27 | Explore Search / Dineout Clash / Modal Alignment / Bolt FX | Explore search ignored dishes & typos (`"briyani"`); Dineout allowed double-booking same date+time slot (even same restaurant); unequal `Guests`/`Date` heights & slot wrapping; static `Bolt` button | Verified green (local) |
+| 50 | 2026-12-27 | Swiggy 2026 Trio: Dineout, AI Incognito, Bolt | Added Twiggy Dineout (`book_table` 14th MCP tool, `DIN-XXXX` 20% off pass, Explore modal, Orders list), AI Incognito Mode (`is_incognito`, excluded from G2 memory, 3h auto-hide), and Twiggy Bolt express ETA filter | Verified green (local) |
+| 49 | 2026-12-27 | Scale Infra Upgrades | Added Upstash Redis REST rate limiting (memory fallback), Upstash QStash delayed scheduled-order webhook + HS256 verifier (on-read fallback), and Hybrid BM25 + 96-dim Vector RRF search | Pushed & live (`40b9425`) |
 | 48 | 2026-12-25 | Full Audit / `search_restaurants` Honesty | When a searched dish (`Lemon Rice` in Chennai) existed in the city but was filtered by user allergens/diet, `search_restaurants` returned a generic "unavailable in city" note | Fixed & verified (local) |
 | 47 | 2026-12-25 | Agent Loop / Browse vs Order / Raw `###` / Demo Chips / Veg Placeholder | Browse prompt auto-added & previewed; `30 min` prompt burned 10 calls & rendered blank with panicked `Blocked!` face; literal `### Order Summary`; `D0010` raw ID chip; `Egg Fried Rice` placeholder shown to Veg user | Fixed (local) |
 | 46 | 2026-12-25 | Bag Drawer / Profile Auto-Save / Support Toast / Night Icon / Voice Pill | Bag drawer closed only via `X`; duplicate green saved banners + sticky Save bar on Profile; green toast on Support; daytime Sun icon on Dinner banner; ambiguous `Hinglish` voice label | Fixed (local) |
@@ -63,6 +74,142 @@ A running, honest engineering diary of real bugs caught during live testing, roo
 ---
 
 ## Detailed Entries
+
+### #60 — Always-ON Button Click Sounds, Global Dark-Mode Opacity Sweep & Animated Header `Incognito` Pill
+- **Found:** 2026-12-27 (11:42 IST) — 2 user screenshots
+- **Fixes Applied:**
+  1. **Default Button Sounds Restored (`App.tsx`, `VoiceControl.tsx`):** Decoupled UI click SFX from TTS Voice so button sounds stay **ON by default** (no extra speaker icon in `<header>`), while the **Voice** button toggles ONLY spoken read-aloud replies ON/OFF.
+  2. **Permanent Global Dark-Mode Pastel/Opacity Sweep (`index.css`):** Replaced ad-hoc `/40`, `/60` dark overrides with attribute selectors (`[class^="bg-red-50"], [class*=" bg-red-50"]`, plus `rose`, `amber`, `yellow`, `emerald`, `green`, `teal`, `indigo`, `sky`, `blue`, `orange`, `pink`, `fuchsia`, `purple` for both `-50` and `-100`) so **zero pale pink/pastel cards** (like `Live Audit Stream` blocked rows) ever wash out white text again.
+  3. **Animated Header `Incognito` Pill + Chat Command Sync (`App.tsx`, `index.css`, `GenieDemoTour.tsx`):** Moved `AI Incognito` out of the Bag drawer into the top-right `<header>` directly after `Voice` with Spy Genie Bitmoji & pulsing indigo stealth glow (`.incognito-pill-on`), and handled `"turn on/off incognito mode"` directly in `sendMessage` so Genie flips the real switch instead of building an accidental order preview!
+- **Status:** Verified green (local `http://127.0.0.1:3000`, `index-B-EcxuUE.js`). Not yet pushed to `origin/main`.
+
+---
+
+### #59 — Fix `schedule_order` Stale Preview Leak, Silent AM→PM Jump & Double Period
+- **Found:** 2026-12-27 (11:34 IST) — 3 user screenshots (`Make it two Mutton Biryani (Combo) and schedule it for 11 33`)
+- **Root Causes Found:**
+  1. **Silent 12h AM→PM jump (`scheduledOrders.ts`):** `parseScheduleTimeIst` required `>= 30s` ahead; typing `"11 33"` near `11:32:45–11:33:xx AM` silently rolled `+12h` forward to **`11:33 PM`** tonight instead of scheduling in AM or asking clearly!
+  2. **Stale `ORDER PREVIEW` after `schedule_order` (`genieAgent.ts`):** On the same turn, the LLM called `preview_order` (minting `confirmation_id` & streaming `ORDER PREVIEW` card) AND `schedule_order` (which cleared the cart). `genieAgent.ts` never cleared `pendingConfirmationId` or stripped `order_preview` after `schedule_order` — leaving a dead `Confirm & Order (₹634.60)` button that crashed with `Couldn't place the order: Cart is empty..`!
+  3. **Double period typo (`genieAgent.ts`):** `Cart is empty.` + `.` produced `Cart is empty..`.
+- **Fixes Applied:**
+  1. `scheduledOrders.ts`: Lowered lead buffer to `5s` so near-future AM times schedule immediately; if an omitted-AM/PM time passed within the last 10 minutes, reject with a clear IST error instead of silently jumping 12h to PM.
+  2. `genieAgent.ts`: Blocks `preview_order` on schedule turns, clears `pendingConfirmationId` + strips `order_preview` whenever `schedule_order` succeeds, updates prompt instructions, removes stray `🕵️` emoji in express checkout text, and strips trailing `.` before appending `.`.
+- **Status:** Verified green (local `http://127.0.0.1:3000`). Not yet pushed to `origin/main`.
+
+---
+
+### #58 — `schedule_order` (15th MCP Tool), Search Card Variant Badges, `Tab` Autocomplete & Solid Toast/Burst Stacking
+- **Found:** 2026-12-27 (10:55 IST) — 2 user screenshots
+- **Fixes Applied:**
+  1. **15th MCP Tool `schedule_order` (`scheduledOrders.ts`, `server.ts`, `genieAgent.ts`):** Added `parseScheduleTimeIst()` (handles `"10 52"`, `"10:52"`, `"8:30 PM"`, `"in 30 mins"`, ISO) + shared `scheduleOrderFromCart()`, registered `schedule_order` on `/mcp`, and injected current IST time + scheduling instructions into `genieAgent.ts`.
+  2. **Variant Frames & Badges on Search Dish Cards (`ExplorePage.tsx`):** Added `getDishVariantInfo(d.name)` (`COMBO`, `LARGE • 1.4x`, `★ SPECIAL`) onto every `Matching Dishes` thumbnail matching inside-restaurant cards.
+  3. **`Tab` Suggestion Accept on Explore Search Bar (`ExplorePage.tsx`):** Pressing `Tab` fills the active rotating food suggestion directly into the search input.
+  4. **Burst & Toast Stacking Fix (`ExplorePage.tsx`, `GenieMascot.tsx`):** Elevated bursting dish card to `z-50`, positioned burst badge cleanly at `-top-9 right-0` above `+ Add` (zero overlap over description or sibling cards), and made `GenieReactionToast` solid opaque (`bg-white` at `z-[100]`, zero card bleed-through).
+  5. **Tool Count Sync:** Updated `ArchitecturePage.tsx` (`15 Typed Tools`) and `GenieWalkthrough.tsx` (`15/15 tools schema-verified`).
+- **Status:** Verified green (local `http://127.0.0.1:3000`, `index-C50aCkHR.js`). Not yet pushed to `origin/main`.
+
+---
+
+### #57 — Critical Scheduled-Order FK Bug Fix, Global Dispatch Notification, Light-Mode Tour Opacity & Search Card Genie + Description
+- **Found:** 2026-12-27 (10:40 IST) — 4 user screenshots
+- **Root Causes Found:**
+  1. **Scheduled Orders Stuck Forever (`scheduledOrders.ts`):** `orders.confirmation_id` has a strict FK referencing `order_confirmations(id)`, while `dispatchDueScheduledOrders()` inserted `confirmationId: "sched_<id>"` without creating that `order_confirmations` row first — throwing an FK error silently swallowed by an empty `catch {}` block and reverting every due order back to `SCHEDULED` forever!
+  2. **Transparent Light-Mode Tour Bubble (`GenieDemoTour.tsx`):** `bg-white/98` is not a valid Tailwind v3 utility class (`90`, `95`, `100` exist), causing the card background to disappear over the dark dimmed backdrop.
+  3. **Search Burst Missing Genie & Description (`ExplorePage.tsx`):** `Matching Dishes` rendered `.animate-add-burst` without `<GenieMascot />` and omitted the appetizing 1-line dish tagline.
+- **Fixes Applied:**
+  1. `scheduledOrders.ts`: Creates the real consumed `order_confirmations` row inside the transaction right before inserting `orders` (with SHA-256 hash & `.onConflictDoNothing()`), and logs real dispatch errors instead of swallowing them.
+  2. `App.tsx`: Added global 15s scheduled-order watcher across **all** pages that triggers server dispatch and fires a celebratory Genie notification the moment a scheduled order transitions to `PLACED`.
+  3. `GenieDemoTour.tsx`: Replaced `bg-white/98` with solid crisp `bg-white`.
+  4. `ExplorePage.tsx`: Added `<GenieMascot mood={burstMap[d.dishId].mood} size={22} />` inside search-card burst badges and `buildAppetizingTagline(...)` underneath every `Matching Dishes` card title.
+- **Status:** Verified green (local `http://127.0.0.1:3000`, `index-BeaVEPqA.js`). Not yet pushed to `origin/main`.
+
+---
+
+### #56 — Merged Voice+Sound Toggle, Animated Group Kitchen Picker, Group Dark Mode, Dish Descriptions & 4 Dietary Themes
+- **Found:** 2026-12-27 (10:33 IST) — 5 user screenshots
+- **Fixes Applied:**
+  1. **Unified Voice + Sound Button (`App.tsx`, `VoiceControl.tsx`):** Removed standalone header speaker button; clicking the single **Voice** pill turns BOTH spoken replies and UI SFX ON, and clicking again immediately stops active speech + mutes ALL sound.
+  2. **Animated Searchable Group Restaurant Picker (`App.tsx`):** Replaced native OS `<select>` dropdown in `Start a Group Order` modal with an animated card picker showing real restaurant thumbnails, rating badge, area, ETA, live filter input, and checkmark ring.
+  3. **Group Order Dark-Mode Backdrop & 4 Live Dietary Themes (`GroupOrderView.tsx`, `index.css`):** Replaced bare `#FBF8F3` outer background with `.group-order-shell[data-diet-theme]` featuring luminous dark/light themes matching Explore's `Banana-Leaf Theme`:
+     - **Veg:** `🌿 Banana-Leaf Theme` (emerald glow)
+     - **Jain:** `🪷 Pure Sattvik Theme` (teal glow)
+     - **Eggetarian:** `🍳 Golden Sunrise Theme` (amber glow)
+     - **Non-Veg:** `🔥 Royal Tandoor Theme` (crimson glow)
+  4. **Group Menu Dish Descriptions (`GroupOrderView.tsx`):** Added appetizing 1-line dish descriptions matching Explore's main page style (`buildDishDescription`).
+- **Status:** Verified green (local `http://127.0.0.1:3000`, `index-twn98JKN.js`). Not yet pushed to `origin/main`.
+
+---
+
+### #55 — Vivid Dark Cuisine Themes, Merged Tour Step 8, Dishes-Only Search, `+ Add` Burst & Delivered Order Reviews
+- **Found:** 2026-12-27 (10:27 IST) — 2 user screenshots
+- **Fixes Applied:**
+  1. **Vivid Dark-Mode Themes (`index.css`, `ExplorePage.tsx`):** Upgraded all 10 dark-mode Explore themes (`south-indian`, `north-indian`, `biryani`, `chinese`, `street-food`, `healthy`, `desserts`, `seafood`, `spicy`, `budget`) with luminous radial spotlight glows plus accent-tinted hero card rim (`.explore-hero-card`), search shell, and grid card borders (`color-mix`).
+  2. **Merged Tour Step 8 (`GenieDemoTour.tsx`, `ExplorePage.tsx`):** Combined previous steps 8 (`Under ₹300 & Spicy`) and 9 (`Bolt`) into one crisp **`Under ₹300, Spicy & Bolt`** stop spotlighting `data-tour="explore-filters-all"`.
+  3. **Dishes-Only Search (`ExplorePage.tsx`):** When searching a dish (`matchingDishes.length > 0`), hides the restaurant grid below and displays up to **24 matching dishes** cleanly.
+  4. **Search-Card `+ Add` Burst Animation (`ExplorePage.tsx`):** Wired `triggerAddBurst` + floating `.animate-add-burst` pill (`+1 Feast Size` / `+1 Fiery Pick` / `+1 Tasty Pick`) and green **`✓ Added`** pop right onto every `Matching Dishes` card (`overflow-visible` so pills never clip).
+  5. **Private Delivered-Order Rating & Feedback (`OrderReviewBox.tsx`, `OrdersPage.tsx`, `OrderTrackerCard.tsx`):** Interactive `1–5 ★` star picker + optional feedback input saved locally per order (`twiggy_order_reviews_v1`) with Edit toggle and Genie celebration reaction — zero cross-user broadcast or eval/schema risk.
+- **Status:** Verified green (local `http://127.0.0.1:3000`, `index-Bbj8MC1T.js`). Not yet pushed to `origin/main`.
+
+---
+
+### #54 — Dark Auth Backdrop, Custom Spy Genie Bitmoji, Header Tour Button, Animated Sort & Direct `Matching Dishes`
+- **Found:** 2026-12-27 (10:13 IST) — 5 user screenshots
+- **Fixes Applied:**
+  1. **Dark Mode Auth Page (`AuthView.tsx`, `index.css`):** Replaced bare cream outer background (`#FBF8F3`) in dark mode with warm obsidian ambient radial gradient (`.auth-shell`).
+  2. **Animated Header `Tour` Pill (`App.tsx`, `index.css`):** Moved the tour launcher out of the sidebar into an animated shimmer-pill (**`Tour`**) right next to the Location bar in `<header>` on every page.
+  3. **Custom `"spy"` Genie Bitmoji (`GenieMascot.tsx`, `App.tsx`, `OrdersPage.tsx`):** Replaced generic `🕵️` Unicode emoji with a brand-new cartoon Spy Genie expression (detective fedora with orange band, reflective shades, popped stealth collar & secret smirk).
+  4. **Expanded Spotlight Tour (`GenieDemoTour.tsx`):** Added dedicated stops for **`Under ₹300 & Spicy`**, **`Bolt`**, and **`4 Animated Sort Modes`**, updated `theme-btn` light/dark copy, and switched `bag-btn` host mood to `"spy"`.
+  5. **Animated Sort (`ExplorePage.tsx`, `index.css`):** Added `.sort-icon-spin` + staggered `.sort-card-anim` re-order transitions across dish & restaurant grids whenever switching sort mode.
+  6. **Direct `Matching Dishes` on Explore Search (`commerce.ts`, `ExplorePage.tsx`):** Normalized `idly`/`idlies → idli`, `dhosa → dosa`, `wada → vada`; surfaced a dedicated **`Matching Dishes`** grid right above kitchens with real dish photos, veg/egg/nonveg dots, spice flames, ETA, price, and direct **`+ Add`**.
+- **Status:** Verified green (local `http://127.0.0.1:3000`, `index-CCJFnl23.js`). Not yet pushed to `origin/main`.
+
+---
+
+### #53 — Full-App Modal Portal Fix, Universal Backdrop/Esc Close & INR Decimal Sweep
+- **Found:** 2026-12-27 (10:05–10:06 IST) — 3 screenshots of `Submit Support Claim` clipped under `<header>` in light & dark mode + user rule that touching empty backdrop must close every overlay
+- **Root Cause:** Modals inside child pages (`ReportIssueModal`, `ExplorePage` Dineout modal) rendered inside `<div className="page-enter relative z-10">` — trapped below `<header>` (`relative z-40`) and affected by `.page-enter` `transform` during mount. `Create Group Order` modal and `GenieDemoTour` backdrop lacked click-to-close. `ReportIssueModal` and `SupportPage` dropped trailing INR zeros (`₹227.2`).
+- **Fixes Applied:**
+  1. **React Portals (`createPortal(..., document.body)` at `z-[110]`):** `ReportIssueModal.tsx` and `ExplorePage.tsx` Dineout modal now mount directly on `document.body` with `max-h-[90dvh]` — zero clipping behind `<header>` on any page or theme.
+  2. **Universal Empty-Space & `Escape` Dismiss:** Added backdrop click-to-close + `Escape` close on `ReportIssueModal`, `ExplorePage` Dineout modal, `App.tsx` Create Group Order modal (`z-[110]`), `GenieDemoTour` backdrop, plus `Escape` close on `App.tsx` Cart Drawer (`z-[105]`), `GroupOrderView` Shared Bag Drawer (`z-[105]`), and `VoiceControl` popover.
+  3. **INR `.00` Formatting Sweep:** Formatted all remaining raw amounts in `ReportIssueModal.tsx` (`₹227.2 → ₹227.20`) and `SupportPage.tsx`.
+  4. **Stale Tool Count Fix:** Updated `"13 Typed Tools"` → `"14 Typed Tools"` in `ArchitecturePage.tsx` and `"13/13"` → `"14/14"` in `GenieWalkthrough.tsx`.
+- **Status:** Verified green (local `http://127.0.0.1:3000`, `index-CCJFnl23.js`). Not yet pushed to `origin/main`.
+
+---
+
+### #52 — Interactive `Quick Demo →` Spotlight Coach-Mark Tour (`GenieDemoTour.tsx`)
+- **Requested:** 2026-12-27 (09:58 & 10:03 IST) — `Quick Demo →` button should fly Genie straight to each real button & spotlight it with a speech arrow (not a bottom corner sidebar)
+- **Change Applied:**
+  1. **Spotlight Coach-Mark Engine (`apps/web/src/components/GenieDemoTour.tsx`, `index.css`):** Full-screen dimmed backdrop with a smooth gliding glowing cutout (`box-shadow: 0 0 0 9999px rgba(...)` + orange ring) that literally flies button-to-button (`0.48s` spring glide), auto-flips arrow speech bubble (`top`/`bottom`/`left`/`right`) clamped to viewport, retries async route elements (`Explore` cards), tracks resize/scroll live, and supports `Skip Tour` (+ `Esc`), `Back`/`Next` (+ `←`/`→`), clickable dots, read-aloud voice toggle & dark mode.
+  2. **13 Real Anchored Stops (`App.tsx`, `ExplorePage.tsx`):** `chat-input` → `demo-chips` → `voice-btn` → `bag-btn`/`bag-panel` → `theme-btn` → `group-btn` → `explore-search` → `bolt-btn` → `dineout-btn` (`Book Table • 20% Off`) → `nav-orders` → `nav-support` → `nav-profile` → `nav-architecture`.
+  3. **Triggers:** Clicking **`Quick Demo →`** in `AuthView.tsx` auto-starts the tour (normal Sign In / Sign Up unchanged); sidebar **`Take Quick Tour`** replays it anytime.
+- **Status:** Verified locally (`http://127.0.0.1:3000`). Not yet pushed to `origin/main`.
+
+---
+
+### #51 — Explore Food/Typo Hybrid Search, Dineout Same-Slot Conflict Guard (`409`), Modal Alignment & Animated Bolt
+- **Found:** 2026-12-27 (09:50 IST) — 3 user screenshots
+- **Fixes Applied:**
+  1. **Explore Food Search (`ExplorePage.tsx`):** Added typo normalization (`briyani`/`biriyani → biryani`, `desert → dessert`, etc.), `RestCard.topDishes` typing & local matching, `Loader2` spinner while searching, and debounced live backend `api.listRestaurants(..., { query })` calls powered by Hybrid BM25 + Vector RRF across all 3,000 dishes.
+  2. **Dineout Double-Booking Guard (`dineout.ts`, `ExplorePage.tsx`):** Hard-blocks booking **any** restaurant (same or different) when the user already has a `CONFIRMED` booking on the same `bookingDate + timeSlot` (`HTTP 409`, normalized whitespace & case). Modal visibly disables occupied slots with an un-struck `Booked` badge and inline conflict alert.
+  3. **Dineout Modal Alignment (`ExplorePage.tsx`):** Matched `Guests` & `Date` inputs to uniform `h-10`, aligned slots in a crisp `grid-cols-3 sm:grid-cols-5`, uniform `h-10` note input & `h-11` button.
+  4. **Animated `Bolt` Button (`ExplorePage.tsx`, `index.css`):** Added electric golden surge gradient (`.bolt-surge-btn`) + floating lightning sparks (`.bolt-spark`).
+- **Verification (local `http://127.0.0.1:3000`, `index-CnZFj6Xw.js`):**
+  - `GET /api/restaurants?city=Chennai&query=biryani` and `query=briyani` both returned **8 matching kitchens** (`Grill Darbar 108`).
+  - Dineout booking `DIN-9371` created (`201`); same-restaurant same-slot → **`HTTP 409`**; different-restaurant same-slot (`" 8:00 pm "`) → **`HTTP 409`**; different slot `9:30 PM` (`DIN-3305`) → **`201`**; closed `R013` → **`HTTP 400`**; both test bookings cancelled cleanly (`REMAINING_CONFIRMED=0`).
+- **Status:** Verified green (local). Not yet pushed to `origin/main`.
+
+---
+
+### #50 — Twiggy Dineout (`book_table` MCP), AI Incognito Mode & Twiggy Bolt Express Lane
+- **Built:** 2026-12-27 (mirrors Swiggy's 2026 Dineout MCP, Incognito Mode, and Bolt Express launches with zero changes to core food guardrails or eval contracts)
+- **Changes:**
+  1. **Twiggy Dineout (`apps/api/src/services/dineout.ts`, `schema.ts`, `db/index.ts`, `mcp/server.ts`, `index.ts`, `ExplorePage.tsx`, `OrdersPage.tsx`):** `table_bookings` table + REST API (`/api/dineout/bookings`) + 14th MCP tool `book_table` returning instant `DIN-XXXX` booking code & `20% Off Bill Pass`, plus inline booking modal on Explore cards & cancellation in Orders.
+  2. **AI Incognito Mode (`schema.ts`, `db/index.ts`, `commerce.ts`, `mcp/server.ts`, `genieAgent.ts`, `App.tsx`, `OrdersPage.tsx`):** `is_incognito` boolean on `orders`, Bag panel switch toggle, excluded strictly from `getUserPreferenceMemory()` (G2 usuals), and auto-hidden from `/orders` history after 3 hours while remaining trackable for support.
+  3. **Twiggy Bolt (`ExplorePage.tsx`):** One-click lightning pill filtering the fastest open kitchens by live Haversine ETA + `BOLT` badge on matching cards.
+- **Status:** Verified **100% green locally** (`build` 3/3 `index-B5P2dxpw.js`, `vitest` **`120/120`**, Dineout `DIN-7921` 20% pass + closed `R013` `400`, AI Incognito `visibleInActive=True` & `g2MemoryOrderCount=0`, `/mcp` **`14` tools**, `eval:security` **`15/15`**, `test:chaos` **`8/8`**, `test:ux` **`14/14`** — not pushed yet).
+
+---
 
 ### #49 — Distributed Rate Limiting (Upstash Redis REST), QStash Scheduled Dispatch & Hybrid BM25 + Vector RRF Search
 - **Built:** 2026-12-27 (zero extra npm dependencies — pure native `fetch()` + `crypto` + TypeScript so Docker/Vercel stay lean and zero-config locally)

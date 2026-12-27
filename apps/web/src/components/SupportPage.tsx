@@ -48,6 +48,12 @@ export function clearSupportCache(): void {
   ticketsCacheByToken.clear();
 }
 
+const inrFmt = new Intl.NumberFormat("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const formatInr = (n: number | string | null | undefined) => {
+  const num = Number(n ?? 0);
+  return Number.isFinite(num) ? inrFmt.format(num) : "0.00";
+};
+
 export const SupportPage: React.FC<{ orders: OrderSummary[] }> = ({ orders }) => {
   const tokenKey = getStoredToken() ?? "anon";
   const [wallet, setWallet] = useState<{
@@ -232,7 +238,7 @@ export const SupportPage: React.FC<{ orders: OrderSummary[] }> = ({ orders }) =>
                 wallet.transactions.map((tx) => (
                   <div key={tx.id} className="flex items-start justify-between gap-2 text-[11px]">
                     <span className="truncate text-stone-200">{tx.reason}</span>
-                    <span className="shrink-0 font-bold text-emerald-300">+₹{tx.amountInr}</span>
+                    <span className="shrink-0 font-bold text-emerald-300">+₹{formatInr(tx.amountInr)}</span>
                   </div>
                 ))
               ) : (
@@ -324,13 +330,13 @@ export const SupportPage: React.FC<{ orders: OrderSummary[] }> = ({ orders }) =>
                       {t.issueType.replace(/_/g, " ")} • {t.restaurantName}
                     </div>
                     <div className={`mt-1 flex justify-between text-[10.5px] ${selected ? "text-stone-300" : "text-stone-500"}`}>
-                      <span>Order ₹{t.orderTotalInr}</span>
+                      <span>Order ₹{formatInr(t.orderTotalInr)}</span>
                       <span>
                         {t.refundInr > 0
-                          ? `Refunded ₹${t.refundInr}`
+                          ? `Refunded ₹${formatInr(t.refundInr)}`
                           : t.requestedRefundInr > 0
-                            ? `Pending ≤₹${t.requestedRefundInr}`
-                            : "₹0 payout"}
+                            ? `Pending ≤₹${formatInr(t.requestedRefundInr)}`
+                            : "₹0.00 payout"}
                       </span>
                     </div>
                   </button>
@@ -353,9 +359,9 @@ export const SupportPage: React.FC<{ orders: OrderSummary[] }> = ({ orders }) =>
                         </span>
                       </div>
                       <p className="mt-1 text-[11px] text-stone-500">
-                        Paid <strong>₹{activeTicket.orderTotalInr}</strong> • Already refunded{" "}
-                        <strong>₹{activeTicket.alreadyRefundedInr}</strong> • Remaining cap{" "}
-                        <strong className="text-emerald-700">₹{activeTicket.remainingRefundableInr}</strong>
+                        Paid <strong>₹{formatInr(activeTicket.orderTotalInr)}</strong> • Already refunded{" "}
+                        <strong>₹{formatInr(activeTicket.alreadyRefundedInr)}</strong> • Remaining cap{" "}
+                        <strong className="text-emerald-700">₹{formatInr(activeTicket.remainingRefundableInr)}</strong>
                       </p>
                     </div>
                   </div>
@@ -462,7 +468,7 @@ export const SupportPage: React.FC<{ orders: OrderSummary[] }> = ({ orders }) =>
                           className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-3 py-1.5 text-[11px] font-bold text-white hover:bg-emerald-700 disabled:opacity-50"
                         >
                           <CheckCircle2 className="h-3.5 w-3.5" />
-                          Approve ≤₹{Math.min(activeTicket.requestedRefundInr || activeTicket.remainingRefundableInr, activeTicket.remainingRefundableInr)}
+                          Approve ≤₹{formatInr(Math.min(activeTicket.requestedRefundInr || activeTicket.remainingRefundableInr, activeTicket.remainingRefundableInr))}
                         </button>
                         <div className="flex items-center gap-1">
                           <input

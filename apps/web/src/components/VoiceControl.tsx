@@ -170,8 +170,15 @@ export const VoiceControl: React.FC<{
         setOpen(false);
       }
     };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setOpen(false);
+    };
     document.addEventListener("mousedown", onDoc);
-    return () => document.removeEventListener("mousedown", onDoc);
+    window.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("mousedown", onDoc);
+      window.removeEventListener("keydown", onKey);
+    };
   }, [open]);
 
   const toneMeta = VOICE_TONES[prefs.tone];
@@ -198,10 +205,10 @@ export const VoiceControl: React.FC<{
           onClick={onToggleMain}
           title={
             isSpeaking
-              ? "Stop speaking immediately"
+              ? "Stop voice playback immediately"
               : prefs.enabled
-                ? "Genie Voice ON — click to mute"
-                : "Enable Genie Voice replies"
+                ? "Genie Voice ON — click to turn off"
+                : "Enable Genie Voice read-aloud replies"
           }
           className="inline-flex items-center gap-2 px-3 py-1.5 text-xs font-bold"
         >
